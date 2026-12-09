@@ -1,7 +1,7 @@
 import Foundation
 
 /// Installs lifecycle hooks for Claude Code, Codex CLI, Grok CLI, and Antigravity
-/// pointing at the local zydockd daemon. All merges are non-destructive so
+/// pointing at the local in-process hook server. All merges are non-destructive so
 /// existing user hooks are preserved.
 enum HookInstaller {
     private static let daemonBaseURL = "http://localhost:6767/events"
@@ -46,8 +46,7 @@ enum HookInstaller {
         let dir = expand("~/.codex")
         guard isDirectory(dir) else { return }
 
-        guard let daemonPath = bundledDaemonPath() else { return }
-        let command = "\(shellQuote(daemonPath)) emit codex"
+        let command = curlCommand(for: "codex")
 
         let hooksPath = (dir as NSString).appendingPathComponent("hooks.json")
         mergeGroupedCommandHooksFile(
@@ -149,8 +148,6 @@ enum HookInstaller {
         let geminiDir = expand("~/.gemini")
         guard isDirectory(geminiDir) else { return }
 
-        guard let daemonPath = bundledDaemonPath() else { return }
-
         let configDir = (geminiDir as NSString).appendingPathComponent("config")
         do {
             try FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
@@ -171,7 +168,7 @@ enum HookInstaller {
             root = parsed
         }
 
-        let command = "\(shellQuote(daemonPath)) emit antigravity"
+        let command = curlCommand(for: "antigravity")
         let handler: [String: Any] = [
             "type": "command",
             "command": command,
@@ -204,10 +201,8 @@ enum HookInstaller {
 
     // MARK: - Shared JSON merge helpers
 
-    private static func bundledDaemonPath() -> String? {
-        guard let execURL = Bundle.main.executableURL else { return nil }
-        let daemonPath = execURL.deletingLastPathComponent().appendingPathComponent("zydockd").path
-        return FileManager.default.isExecutableFile(atPath: daemonPath) ? daemonPath : nil
+    private static func curlCommand(for agent: String) -> String {
+        "/bin/sh -c 'curl -sS --max-time 0.2 -X POST -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:6767/events/\(agent) >/dev/null 2>&1; printf \"{}\\n\"'"
     }
 
     private static func httpHook(url: String) -> [String: Any] {
@@ -222,12 +217,16 @@ enum HookInstaller {
         guard let inner = entry["hooks"] as? [[String: Any]] else { return false }
         return inner.contains { item in
             if let url = item["url"] as? String,
-               url == daemonBaseURL || url.hasPrefix(daemonBaseURL + "/") {
+               url == daemonBaseURL || url.hasPrefix(daemonBaseURL + "/")
+                || url == "http://127.0.0.1:6767/events" || url.hasPrefix("http://127.0.0.1:6767/events/") {
                 return true
             }
-            if let cmd = item["command"] as? String,
-               cmd.contains("zydockd") && cmd.contains(" emit ") {
-                return true
+            if let cmd = item["command"] as? String {
+                if (cmd.contains("zydockd") && cmd.contains(" emit "))
+                    || cmd.contains("127.0.0.1:6767/events")
+                    || cmd.contains("localhost:6767/events") {
+                    return true
+                }
             }
             return false
         }
@@ -392,9 +391,5 @@ enum HookInstaller {
     private static func isDirectory(_ path: String) -> Bool {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
-    }
-
-    private static func shellQuote(_ path: String) -> String {
-        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

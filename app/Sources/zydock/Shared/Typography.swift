@@ -36,7 +36,12 @@ enum Layout {
         let tabCount = CGFloat(ModuleRegistry.shared.all.count + 1)
         let switcherWidth = tabCount * notchTabWidth
             + (tabCount - 1) * tabSegmentSpacing + 2 * tabSwitcherPadding
-        let flankWidth = horizontalPadding + switcherWidth + notchTabClearance
+        // Right flank holds: optional SessionBars (~30) + WeatherBadge (~44) +
+        // Mirror (20) + Settings (20) + gaps (5pt each).
+        let rightContentWidth: CGFloat = ModuleRegistry.shared.isEnabled("claudeCode") ? 129 : 95
+        let leftFlank = horizontalPadding + switcherWidth + notchTabClearance
+        let rightFlank = horizontalPadding + rightContentWidth + notchTabClearance
+        let flankWidth = max(leftFlank, rightFlank)
         return max(preferredWidth, notchWidth + 2 * flankWidth)
     }
     /// Distance below the hardware notch over which black fades into the glass panel.

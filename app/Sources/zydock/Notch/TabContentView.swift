@@ -3,6 +3,7 @@ import SwiftUI
 struct TabContentView: View {
     var selectedTabID: String
     var isExpanded: Bool
+    @Binding var isMirrorOpen: Bool
     @ObservedObject var nowPlaying: NowPlayingManager
     @ObservedObject var metrics: MetricsPoller
     @ObservedObject var calendar: CalendarManager
@@ -12,38 +13,44 @@ struct TabContentView: View {
 
     var body: some View {
         ZStack {
-            switch selectedTabID {
-            case "home":
-                HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+            if isMirrorOpen {
+                MirrorView(isOpen: $isMirrorOpen)
                     .transition(transition)
-            case "claudeCode":
-                if let sessionState {
-                    ClaudeCodeView(sessionState: sessionState)
+            } else {
+                switch selectedTabID {
+                case "home":
+                    HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+                        .transition(transition)
+                case "claudeCode":
+                    if let sessionState {
+                        ClaudeCodeView(sessionState: sessionState)
+                            .popIn(isExpanded)
+                            .transition(transition)
+                    } else {
+                        HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+                            .transition(transition)
+                    }
+                case "tray":
+                    if let trayManager {
+                        TrayView(trayManager: trayManager, isDropTargeted: isTrayDropTargeted)
+                            .popIn(isExpanded)
+                            .transition(transition)
+                    } else {
+                        HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+                            .transition(transition)
+                    }
+                case "system":
+                    SystemView(metrics: metrics, isExpanded: isExpanded)
                         .popIn(isExpanded)
                         .transition(transition)
-                } else {
+                default:
                     HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
                         .transition(transition)
                 }
-            case "tray":
-                if let trayManager {
-                    TrayView(trayManager: trayManager, isDropTargeted: isTrayDropTargeted)
-                        .popIn(isExpanded)
-                        .transition(transition)
-                } else {
-                    HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
-                        .transition(transition)
-                }
-            case "system":
-                SystemView(metrics: metrics, isExpanded: isExpanded)
-                    .popIn(isExpanded)
-                    .transition(transition)
-            default:
-                HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
-                    .transition(transition)
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: selectedTabID)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isMirrorOpen)
     }
 
     private var transition: AnyTransition {

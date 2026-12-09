@@ -21,8 +21,6 @@ struct NotchView: View {
     private let shapeSideInset: CGFloat = Layout.shapeInset
 
     private var artSize: CGFloat { notchHeight - 10 }
-    private var waveWidth: CGFloat { earWidth * 0.5 }
-    private var waveHeight: CGFloat { notchHeight - 14 }
 
     private var earInteriorWidth: CGFloat { earWidth - shapeSideInset }
     private var artLeadingPad: CGFloat {
@@ -92,6 +90,7 @@ struct NotchView: View {
                 TabContentView(
                     selectedTabID: resolvedSelectedTabID,
                     isExpanded: state.isExpanded,
+                    isMirrorOpen: $state.isMirrorOpen,
                     nowPlaying: nowPlaying,
                     metrics: metrics,
                     calendar: calendar,
@@ -157,7 +156,13 @@ struct NotchView: View {
             }
             .onReceive(ccController.sessionChanges) { handleSessionChange($0) }
             .onChange(of: state.isExpanded) { expanded in
-                if !expanded { ccController.sessionState?.acknowledgeDone() }
+                if !expanded {
+                    ccController.sessionState?.acknowledgeDone()
+                    state.isMirrorOpen = false
+                }
+            }
+            .onChange(of: state.selectedTabID) { _ in
+                if state.isMirrorOpen { state.isMirrorOpen = false }
             }
             .onAppear {
                 metrics.start()
@@ -328,31 +333,35 @@ struct NotchView: View {
     }
 
     private var expandedTopBar: some View {
-        let flankWidth = (expandedWidth - notchWidth) / 2
+        let flankWidth = max(0, (expandedWidth - notchWidth) / 2)
+        let utilitySize = min(artSize, 20)
         return HStack(spacing: 0) {
             NotchTabBar(selected: $state.selectedTabID, appear: state.isExpanded)
                 .padding(.leading, Layout.horizontalPadding)
+                .padding(.trailing, Layout.notchTabClearance)
                 .frame(width: flankWidth, alignment: .leading)
+                .clipped()
 
             Color.clear.frame(width: notchWidth)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 5) {
                 Spacer(minLength: 0)
                 if ccEnabled, let sessionState = ccController.sessionState {
                     SessionBarsView(sessionState: sessionState) { EmptyView() }
                         .frame(height: rightEarSize)
                         .popIn(state.isExpanded, order: 0)
                 }
-                MusicWaveView(isPlaying: nowPlaying.isPlaying)
-                    .frame(width: waveWidth, height: waveHeight)
-                    .popIn(state.isExpanded, order: 1)
                 WeatherBadge(weather: weather)
+                    .popIn(state.isExpanded, order: 1)
+                NotchMirrorButton(size: utilitySize, isActive: $state.isMirrorOpen)
                     .popIn(state.isExpanded, order: 2)
-                NotchSettingsButton(size: artSize)
+                NotchSettingsButton(size: utilitySize)
                     .popIn(state.isExpanded, order: 3)
             }
+            .padding(.leading, Layout.notchTabClearance)
             .padding(.trailing, Layout.horizontalPadding)
             .frame(width: flankWidth, alignment: .trailing)
+            .clipped()
         }
         .frame(height: notchHeight)
     }

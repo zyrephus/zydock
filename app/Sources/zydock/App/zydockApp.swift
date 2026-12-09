@@ -22,7 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = NSMenu()
 
         HookInstaller.installIfNeeded()
-        DaemonManager.shared.start()
+        HookServer.shared.start()
 
         notchWindow = NotchWindow()
         notchWindow?.show()
@@ -34,6 +34,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        DaemonManager.shared.stop()
+        HookServer.shared.stop()
     }
 }

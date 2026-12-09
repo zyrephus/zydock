@@ -14,6 +14,8 @@ final class NotchState: ObservableObject {
     @Published var isTrayDropTargeted = false
     /// A file drag is in progress near the notch.
     @Published var isFileDragging = false
+    /// On-demand Quick Mirror overlay; always resets to false on collapse.
+    @Published var isMirrorOpen = false
 
     func expandedSize(notchWidth: CGFloat) -> CGSize {
         let preferred = selectedTabID == "tray" && ModuleRegistry.shared.isEnabled("tray")

@@ -42,5 +42,8 @@
     <string>zydock uses your approximate location to show current weather conditions in the calendar widget.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>zydock uses your approximate location to show current weather conditions in the calendar widget.</string>
+    <!-- Live camera preview for the on-demand Quick Mirror overlay. -->
+    <key>NSCameraUsageDescription</key>
+    <string>zydock uses your camera to show a quick live mirror preview when you tap the Mirror button.</string>
 </dict>
 </plist>

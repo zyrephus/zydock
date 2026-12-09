@@ -11,13 +11,14 @@ struct ClaudeCodeView: View {
                 statusRow(color: .gray, text: "daemon offline")
                     .transition(.opacity)
             } else if sessionState.activeSessions.isEmpty {
-                HStack(spacing: 10) {
-                    PixelLoader(pattern: LoaderKind.idleGray.pattern)
-                        .frame(width: 14, height: 14)
+                HStack(spacing: 8) {
+                    SessionBar(state: .idle)
+                        .frame(height: 12)
                     Text("no active sessions")
                         .font(.system(size: Typography.primary, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.6))
                 }
+                .padding(.horizontal, 6)
                 .transition(.opacity)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {

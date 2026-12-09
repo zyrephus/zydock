@@ -49,28 +49,25 @@ if [ -f "$HOME/.claude/settings.json" ]; then
   ]'
 fi
 
-# 2. Codex CLI (uses command hook via zydockd emit codex)
+# 2. Codex CLI (uses command hook posting stdin to local hook server)
 if [ -d "$HOME/.codex" ]; then
-  ZYDOCKD_BIN="/Applications/zydock.app/Contents/MacOS/zydockd"
-  if [ ! -x "$ZYDOCKD_BIN" ] && [ -x "$(dirname "$0")/../daemon/zydockd" ]; then
-    ZYDOCKD_BIN="$(cd "$(dirname "$0")/../daemon" && pwd)/zydockd"
-  fi
-  if [ -x "$ZYDOCKD_BIN" ]; then
-    CODEX_HOOKS="$HOME/.codex/hooks.json"
-    [ -f "$CODEX_HOOKS" ] && cp "$CODEX_HOOKS" "${CODEX_HOOKS}.bak" || echo '{}' > "$CODEX_HOOKS"
-    CMD="'$ZYDOCKD_BIN' emit codex"
-    jq --arg cmd "$CMD" '
-      .hooks = (.hooks // {}) |
-      reduce ["SessionStart","SessionEnd","UserPromptSubmit","PreToolUse","PostToolUse","PermissionRequest","Stop"][] as $ev (.;
-        .hooks[$ev] = (
-          [(.hooks[$ev] // [])[] | select(((.hooks // []) | any((.url? // "" | startswith("http://localhost:6767/events")) or (.command? // "" | contains("zydockd") and contains(" emit ")))) | not)]
-          + [{hooks: [{type: "command", command: $cmd, timeout: 5}]}]
-        )
+  CODEX_HOOKS="$HOME/.codex/hooks.json"
+  [ -f "$CODEX_HOOKS" ] && cp "$CODEX_HOOKS" "${CODEX_HOOKS}.bak" || echo '{}' > "$CODEX_HOOKS"
+  CMD='/bin/sh -c '\''curl -sS --max-time 0.2 -X POST -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:6767/events/codex >/dev/null 2>&1; printf "{}\n"'\'''
+  jq --arg cmd "$CMD" '
+    .hooks = (.hooks // {}) |
+    reduce ["SessionStart","SessionEnd","UserPromptSubmit","PreToolUse","PostToolUse","PermissionRequest","Stop"][] as $ev (.;
+      .hooks[$ev] = (
+        [(.hooks[$ev] // [])[] | select(((.hooks // []) | any(
+          (.url? // "" | startswith("http://localhost:6767/events") or startswith("http://127.0.0.1:6767/events")) or
+          (.command? // "" | (contains("zydockd") and contains(" emit ")) or contains("127.0.0.1:6767/events") or contains("localhost:6767/events"))
+        )) | not)]
+        + [{hooks: [{type: "command", command: $cmd, timeout: 5}]}]
       )
-    ' "$CODEX_HOOKS" > "${CODEX_HOOKS}.tmp" && mv "${CODEX_HOOKS}.tmp" "$CODEX_HOOKS"
-    echo "installed Codex CLI hooks -> $CODEX_HOOKS"
-    echo "note: ensure [features] hooks = true in ~/.codex/config.toml and run /hooks in Codex to trust."
-  fi
+    )
+  ' "$CODEX_HOOKS" > "${CODEX_HOOKS}.tmp" && mv "${CODEX_HOOKS}.tmp" "$CODEX_HOOKS"
+  echo "installed Codex CLI hooks -> $CODEX_HOOKS"
+  echo "note: ensure [features] hooks = true in ~/.codex/config.toml and run /hooks in Codex to trust."
 fi
 
 # 3. Grok CLI
@@ -85,24 +82,16 @@ fi
 
 # 4. Antigravity
 if [ -d "$HOME/.gemini" ]; then
-  ZYDOCKD_BIN="/Applications/zydock.app/Contents/MacOS/zydockd"
-  if [ ! -x "$ZYDOCKD_BIN" ] && [ -x "$(dirname "$0")/../daemon/zydockd" ]; then
-    ZYDOCKD_BIN="$(cd "$(dirname "$0")/../daemon" && pwd)/zydockd"
-  fi
-  if [ -x "$ZYDOCKD_BIN" ]; then
-    AGY_HOOKS="$HOME/.gemini/config/hooks.json"
-    mkdir -p "$(dirname "$AGY_HOOKS")"
-    [ -f "$AGY_HOOKS" ] && cp "$AGY_HOOKS" "${AGY_HOOKS}.bak" || echo '{}' > "$AGY_HOOKS"
-    CMD="'$ZYDOCKD_BIN' emit antigravity"
-    jq --arg cmd "$CMD" '.zydock = {
-      SessionStart: [{type: "command", command: $cmd, timeout: 5}],
-      PreInvocation: [{type: "command", command: $cmd, timeout: 5}],
-      PostInvocation: [{type: "command", command: $cmd, timeout: 5}],
-      Stop: [{type: "command", command: $cmd, timeout: 5}],
-      PostToolUse: [{matcher: "*", hooks: [{type: "command", command: $cmd, timeout: 5}]}]
-    }' "$AGY_HOOKS" > "${AGY_HOOKS}.tmp" && mv "${AGY_HOOKS}.tmp" "$AGY_HOOKS"
-    echo "installed Antigravity hooks -> $AGY_HOOKS"
-  else
-    echo "skipping Antigravity hooks (zydockd binary not found; launch zydock.app to auto-install)"
-  fi
+  AGY_HOOKS="$HOME/.gemini/config/hooks.json"
+  mkdir -p "$(dirname "$AGY_HOOKS")"
+  [ -f "$AGY_HOOKS" ] && cp "$AGY_HOOKS" "${AGY_HOOKS}.bak" || echo '{}' > "$AGY_HOOKS"
+  CMD='/bin/sh -c '\''curl -sS --max-time 0.2 -X POST -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:6767/events/antigravity >/dev/null 2>&1; printf "{}\n"'\'''
+  jq --arg cmd "$CMD" '.zydock = {
+    SessionStart: [{type: "command", command: $cmd, timeout: 5}],
+    PreInvocation: [{type: "command", command: $cmd, timeout: 5}],
+    PostInvocation: [{type: "command", command: $cmd, timeout: 5}],
+    Stop: [{type: "command", command: $cmd, timeout: 5}],
+    PostToolUse: [{matcher: "*", hooks: [{type: "command", command: $cmd, timeout: 5}]}]
+  }' "$AGY_HOOKS" > "${AGY_HOOKS}.tmp" && mv "${AGY_HOOKS}.tmp" "$AGY_HOOKS"
+  echo "installed Antigravity hooks -> $AGY_HOOKS"
 fi
