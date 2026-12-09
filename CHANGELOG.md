@@ -5,6 +5,14 @@ All notable changes to zydock are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-09
+
+- **A new, cleaner look.** The main tabs and Tray/Clipboard switch have matching styles. The tabs stay clear of the MacBook notch, and you can adjust the panel's tint and transparency.
+- **More coding agents.** The Agents tab tracks Claude Code, Codex CLI, Grok CLI, and Antigravity. See what each session is doing and get a heads-up when it finishes or needs input.
+- **Better system stats.** CPU and memory show about a minute of usage history. Click either metric to open Activity Monitor.
+- **Music playback fix.** The progress slider returns to the start when Previous restarts the current track.
+- **Compatibility.** zydock now requires macOS 26 or later.
+
 ## [1.1.2] - 2026-11-15
 
 ### Added

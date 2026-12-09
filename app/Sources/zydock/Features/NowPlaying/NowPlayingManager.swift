@@ -39,6 +39,8 @@ class NowPlayingManager: ObservableObject {
 
     private var activeSource: Source?
     private var progressTimer: Timer?
+    private let playbackQueue = DispatchQueue(label: "com.wilson.zydock.playback", qos: .userInitiated)
+    private var positionRevision = 0
     private var lastArtworkKey: String = ""
 
     init() {
@@ -75,6 +77,7 @@ class NowPlayingManager: ObservableObject {
 
     func nextTrack() {
         guard let source = activeSource else { return }
+        positionRevision += 1
         sendCommand("next track", to: source)
         // Music.app's `next track` preserves paused state; force play so skip
         // behaves like Spotify (load + play the next song).
@@ -85,9 +88,24 @@ class NowPlayingManager: ObservableObject {
 
     func previousTrack() {
         guard let source = activeSource else { return }
-        sendCommand("previous track", to: source)
-        if source == .music {
-            sendCommand("play", to: source)
+        positionRevision += 1
+        let revision = positionRevision
+        let commands = source == .music ? "previous track\nplay" : "previous track"
+        playbackQueue.async { [weak self] in
+            let script = """
+            tell application "\(source.rawValue)"
+                \(commands)
+                return "ok"
+            end tell
+            """
+            guard Self.runAppleScript(script) != nil else { return }
+
+            // Spotify can acknowledge Previous before moving the playhead,
+            // and restarting the same track may not send another notification.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                guard let self, self.activeSource == source, self.positionRevision == revision else { return }
+                self.fetchPosition(from: source)
+            }
         }
     }
 
@@ -95,6 +113,7 @@ class NowPlayingManager: ObservableObject {
     /// is suspended so it doesn't tug the value back.
     func scrub(fraction: Double) {
         guard duration > 0 else { return }
+        positionRevision += 1
         elapsedTime = max(0, min(duration, fraction * duration))
         progressTimer?.invalidate()
         progressTimer = nil
@@ -110,10 +129,11 @@ class NowPlayingManager: ObservableObject {
     /// Commit a scrub: seek the active player and resume progress ticking.
     func seek(fraction: Double) {
         guard let source = activeSource, duration > 0 else { return }
+        positionRevision += 1
         let seconds = max(0, min(duration, fraction * duration))
         elapsedTime = seconds
         let script = "tell application \"\(source.rawValue)\" to set player position to \(seconds)"
-        DispatchQueue.global(qos: .userInitiated).async {
+        playbackQueue.async {
             _ = Self.runAppleScript(script)
         }
         updateProgressTimer()
@@ -175,6 +195,7 @@ class NowPlayingManager: ObservableObject {
     }
 
     private func clear() {
+        positionRevision += 1
         activeSource = nil
         title = ""
         artist = ""
@@ -289,7 +310,8 @@ class NowPlayingManager: ObservableObject {
     }
 
     private func fetchPosition(from source: Source) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let revision = positionRevision
+        playbackQueue.async { [weak self] in
             let script = """
             tell application "\(source.rawValue)"
                 try
@@ -300,12 +322,13 @@ class NowPlayingManager: ObservableObject {
             end tell
             """
             guard let output = Self.runAppleScript(script),
-                  let pos = Double(output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                  let pos = Double(output.trimmingCharacters(in: .whitespacesAndNewlines)), pos.isFinite else {
                 return
             }
             DispatchQueue.main.async {
-                guard let self = self, self.activeSource == source else { return }
-                self.elapsedTime = pos
+                guard let self = self, self.activeSource == source, self.positionRevision == revision else { return }
+                self.elapsedTime = max(0, min(pos, self.duration))
+                self.updateProgressTimer()
             }
         }
     }
@@ -320,7 +343,7 @@ class NowPlayingManager: ObservableObject {
 
     private func sendCommand(_ verb: String, to source: Source) {
         let script = "tell application \"\(source.rawValue)\" to \(verb)"
-        DispatchQueue.global(qos: .userInitiated).async {
+        playbackQueue.async {
             _ = Self.runAppleScript(script)
         }
     }

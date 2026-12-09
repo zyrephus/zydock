@@ -35,7 +35,7 @@ struct TabContentView: View {
                         .transition(transition)
                 }
             case "system":
-                SystemView(metrics: metrics)
+                SystemView(metrics: metrics, isExpanded: isExpanded)
                     .popIn(isExpanded)
                     .transition(transition)
             default:
@@ -156,12 +156,22 @@ private struct MusicSection: View {
 
     private var progressBlock: some View {
         VStack(spacing: 2) {
-            SeekableBar(
-                fraction: nowPlaying.duration > 0 ? nowPlaying.elapsedTime / nowPlaying.duration : 0,
-                onScrub: { nowPlaying.scrub(fraction: $0) },
-                onSeek: { nowPlaying.seek(fraction: $0) }
+            Slider(
+                value: Binding(
+                    get: { nowPlaying.duration > 0 ? nowPlaying.elapsedTime / nowPlaying.duration : 0 },
+                    set: { nowPlaying.scrub(fraction: $0) }
+                ),
+                onEditingChanged: { editing in
+                    if !editing, nowPlaying.duration > 0 {
+                        nowPlaying.seek(fraction: nowPlaying.elapsedTime / nowPlaying.duration)
+                    }
+                }
             )
+            .controlSize(.mini)
+            .tint(.white)
+            .environment(\.controlActiveState, .key)
             .frame(height: 14)
+            .accessibilityLabel("Playback position")
 
             HStack {
                 Text(formatTime(nowPlaying.elapsedTime))
@@ -209,45 +219,3 @@ private struct MusicSection: View {
         return String(format: "%d:%02d", s / 60, s % 60)
     }
 }
-
-// MARK: - Seekable progress bar
-
-private struct SeekableBar: View {
-    var fraction: Double
-    var onScrub: (Double) -> Void
-    var onSeek: (Double) -> Void
-
-    @State private var isDragging = false
-    @State private var dragFraction: Double = 0
-
-    var body: some View {
-        GeometryReader { geo in
-            let displayed = max(0, min(1, isDragging ? dragFraction : fraction))
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.15))
-                    .frame(height: 4)
-                Capsule()
-                    .fill(Color.white.opacity(isDragging ? 0.9 : 0.65))
-                    .frame(width: geo.size.width * displayed, height: 4)
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        isDragging = true
-                        let f = max(0, min(1, value.location.x / max(1, geo.size.width)))
-                        dragFraction = f
-                        onScrub(f)
-                    }
-                    .onEnded { value in
-                        let f = max(0, min(1, value.location.x / max(1, geo.size.width)))
-                        onSeek(f)
-                        isDragging = false
-                    }
-            )
-        }
-    }
-}
-

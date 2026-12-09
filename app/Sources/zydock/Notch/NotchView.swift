@@ -6,8 +6,9 @@ struct NotchView: View {
     var earWidth: CGFloat
     @ObservedObject var state: NotchState
 
-    private var expandedWidth: CGFloat { state.expandedSize.width }
-    private var expandedHeight: CGFloat { state.expandedSize.height }
+    private var expandedSize: CGSize { state.expandedSize(notchWidth: notchWidth) }
+    private var expandedWidth: CGFloat { expandedSize.width }
+    private var expandedHeight: CGFloat { expandedSize.height }
 
     @StateObject private var nowPlaying = NowPlayingManager()
     @StateObject private var metrics = MetricsPoller()
@@ -29,10 +30,6 @@ struct NotchView: View {
     }
     private let rightEarSize: CGFloat = 14
 
-    private var waveTrailingPad: CGFloat {
-        shapeSideInset + max(0, (earInteriorWidth - rightEarSize) / 2) + Layout.earInwardNudge
-    }
-
     private var ccEnabled: Bool { registry.isEnabled("claudeCode") }
     private var trayEnabled: Bool { registry.isEnabled("tray") }
 
@@ -43,7 +40,7 @@ struct NotchView: View {
 
     @State private var skipBump: CGFloat = 0
 
-    @AppStorage("glassSheet") private var glassSheet = true
+    @AppStorage(Layout.panelTransparencyKey) private var panelTransparency = 0.3
     @AppStorage(GlassTint.key) private var glassTint = GlassTint.black.rawValue
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -158,6 +155,10 @@ struct NotchView: View {
                 guard nowPlaying.hasMedia else { return }
                 playSkipBump(thenPeek: playing)
             }
+            .onReceive(ccController.sessionChanges) { handleSessionChange($0) }
+            .onChange(of: state.isExpanded) { expanded in
+                if !expanded { ccController.sessionState?.acknowledgeDone() }
+            }
             .onAppear {
                 metrics.start()
                 calendar.start()
@@ -178,16 +179,20 @@ struct NotchView: View {
 
     // MARK: - Background
 
-    /// Black over the hardware notch, fading into a glass panel below it.
-    /// Solid black when the glass setting is off, on systems before macOS 26,
-    /// or with Reduce Transparency.
+    /// Black over the hardware notch, fading into a clear glass panel below
+    /// it. The transparency setting thins the tint layer up to its midpoint
+    /// and fades the glass out above it. Solid black with Reduce Transparency.
     @ViewBuilder
     private var notchBackground: some View {
         let shape = NotchShape(bottomCornerRadius: state.isExpanded ? Layout.expandedBottomCornerRadius : Layout.bottomCornerRadius)
-        if #available(macOS 26.0, *), glassSheet, !reduceTransparency {
+        if reduceTransparency {
+            shape.fill(Color.black)
+        } else {
+            let tint = (GlassTint(rawValue: glassTint) ?? .black).color
             Color.clear
-                .glassEffect(.regular, in: shape)
-                .overlay(shape.fill((GlassTint(rawValue: glassTint) ?? .black).color.opacity(0.4)))
+                .glassEffect(.clear, in: shape)
+                .opacity(min(1, 2 - 2 * panelTransparency))
+                .overlay(tint.opacity(max(0, 1 - 2 * panelTransparency)))
                 .overlay(alignment: .top) {
                     VStack(spacing: 0) {
                         Color.black.frame(height: notchHeight)
@@ -196,8 +201,6 @@ struct NotchView: View {
                     }
                 }
                 .clipShape(shape)
-        } else {
-            shape.fill(Color.black)
         }
     }
 
@@ -218,7 +221,7 @@ struct NotchView: View {
     }
 
     /// Track change or play/pause in closed form: the notch springs wider
-    /// and settles, then the title peek drops if requested.
+    /// and settles while the title peek drops, if requested.
     private func playSkipBump(thenPeek: Bool = true) {
         guard !state.isExpanded, Date() >= peeksEnabledAfter else { return }
         withAnimation(.spring(response: 0.18, dampingFraction: 0.6)) {
@@ -229,30 +232,53 @@ struct NotchView: View {
                 skipBump = 0
             }
         }
-        guard thenPeek else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            showPeek(.nowPlaying)
+        if thenPeek, !isAskingPeek { showPeek(.nowPlaying) }
+    }
+
+    /// A session that waits for the user holds the peek until it moves on.
+    private var isAskingPeek: Bool {
+        if case .agent(let session) = state.peek { return session.state == .waitingPermission }
+        return false
+    }
+
+    /// The notch peeks by itself when a session needs input or finishes.
+    private func handleSessionChange(_ session: SessionInfo) {
+        switch session.state {
+        case .waitingPermission:
+            showPeek(.agent(session), duration: nil)
+        case .done:
+            showPeek(.agent(session), duration: 5)
+        default:
+            if case .agent(let shown) = state.peek, shown.id == session.id { state.peek = nil }
         }
     }
 
-    private func showPeek(_ kind: PeekKind) {
+    /// `duration` nil keeps the peek until something replaces or clears it.
+    private func showPeek(_ kind: PeekKind, duration: TimeInterval? = 3.0) {
         guard !state.isExpanded, Date() >= peeksEnabledAfter else { return }
         state.peek = kind
         peekDismiss?.cancel()
+        guard let duration else { return }
         let item = DispatchWorkItem { [state] in
             if state.peek == kind { state.peek = nil }
         }
         peekDismiss = item
-        // Long enough for the marquee's delayed scroll to finish.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: item)
+        // The default is long enough for the marquee's delayed scroll to finish.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
     }
 
     @ViewBuilder
     private var peekView: some View {
-        PeekNowPlaying(text: nowPlayingPeekText)
-            // Reset alignment/scroll when the track changes mid-peek.
-            .id(nowPlayingPeekText)
-            .padding(.horizontal, Layout.shapeInset + 10)
+        Group {
+            if case .agent(let session) = state.peek {
+                AgentPeek(session: session)
+            } else {
+                PeekNowPlaying(text: nowPlayingPeekText)
+                    // Reset alignment/scroll when the track changes mid-peek.
+                    .id(nowPlayingPeekText)
+            }
+        }
+        .padding(.horizontal, Layout.shapeInset + 10)
     }
 
     private var nowPlayingPeekText: String {
@@ -281,43 +307,40 @@ struct NotchView: View {
             Spacer(minLength: 0)
 
             rightEar
-                .frame(width: rightEarSize, height: rightEarSize)
-                .padding(.trailing, waveTrailingPad)
+                .frame(width: earInteriorWidth, height: rightEarSize)
+                .padding(.trailing, shapeSideInset + Layout.earInwardNudge)
         }
         // Pin to the collapsed width so the ears stay at their final position
         // while the shape is still shrinking — they fade in place, not slide in.
         .frame(width: collapsedWidth, height: notchHeight)
     }
 
+    /// Session bars take the place of the music bars while sessions exist.
     @ViewBuilder
     private var rightEar: some View {
-        if showClaudeLoader, let sessionState = ccController.sessionState {
-            SessionLoaderView(state: sessionState.state)
+        let wave = MusicWaveView(isPlaying: nowPlaying.isPlaying)
+            .frame(width: rightEarSize)
+        if ccEnabled, let sessionState = ccController.sessionState {
+            SessionBarsView(sessionState: sessionState) { wave }
         } else {
-            MusicWaveView(isPlaying: nowPlaying.isPlaying)
+            wave
         }
     }
 
-    private var showClaudeLoader: Bool {
-        guard ccEnabled, let s = ccController.sessionState else { return false }
-        return !s.activeSessions.isEmpty && s.state != .disconnected
-    }
-
     private var expandedTopBar: some View {
-        HStack(spacing: 0) {
-            NotchTabBar(selected: $state.selectedTabID, itemSize: artSize, appear: state.isExpanded)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let flankWidth = (expandedWidth - notchWidth) / 2
+        return HStack(spacing: 0) {
+            NotchTabBar(selected: $state.selectedTabID, appear: state.isExpanded)
                 .padding(.leading, Layout.horizontalPadding)
+                .frame(width: flankWidth, alignment: .leading)
 
             Color.clear.frame(width: notchWidth)
 
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                if ccEnabled,
-                   let sessionState = ccController.sessionState,
-                   let topSession = sessionState.activeSessions.max(by: { $0.state.attentionPriority < $1.state.attentionPriority }) {
-                    SessionLoaderView(state: topSession.state)
-                        .frame(width: rightEarSize, height: rightEarSize)
+                if ccEnabled, let sessionState = ccController.sessionState {
+                    SessionBarsView(sessionState: sessionState) { EmptyView() }
+                        .frame(height: rightEarSize)
                         .popIn(state.isExpanded, order: 0)
                 }
                 MusicWaveView(isPlaying: nowPlaying.isPlaying)
@@ -328,8 +351,8 @@ struct NotchView: View {
                 NotchSettingsButton(size: artSize)
                     .popIn(state.isExpanded, order: 3)
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, Layout.horizontalPadding)
+            .frame(width: flankWidth, alignment: .trailing)
         }
         .frame(height: notchHeight)
     }

@@ -16,9 +16,10 @@ const (
 	StateWaitingPermission SessionState = "waiting_permission"
 )
 
-// Session tracks the current state of a single Claude Code session.
+// Session tracks the current state of a single agent session.
 type Session struct {
 	ID        string       `json:"session_id"`
+	Agent     string       `json:"agent,omitempty"`
 	State     SessionState `json:"state"`
 	ToolName  string       `json:"tool,omitempty"`
 	CWD       string       `json:"cwd,omitempty"`
@@ -28,40 +29,103 @@ type Session struct {
 // StateUpdate is the JSON payload we broadcast to WebSocket clients.
 type StateUpdate struct {
 	SessionID string       `json:"session_id"`
+	Agent     string       `json:"agent,omitempty"`
 	State     SessionState `json:"state"`
 	ToolName  string       `json:"tool,omitempty"`
 	CWD       string       `json:"cwd,omitempty"`
 	Timestamp int64        `json:"ts"`
 }
 
+// NormalizedEvent is the agent-agnostic event produced by server adapters.
+type NormalizedEvent struct {
+	Agent            string
+	EventName        string
+	SessionID        string
+	ToolName         string
+	NotificationType string
+	CWD              string
+}
+
 // StateManager holds all active sessions and notifies listeners on changes.
 type StateManager struct {
-	mu       sync.RWMutex
-	sessions map[string]*Session
-	onChange func(StateUpdate)
+	mu        sync.RWMutex
+	sessions  map[string]*Session
+	claimedBy map[string]string // raw session_id -> non-claude agent (prevents Grok compat dupes)
+	onChange  func(StateUpdate)
 }
 
 func NewStateManager(onChange func(StateUpdate)) *StateManager {
 	return &StateManager{
-		sessions: make(map[string]*Session),
-		onChange: onChange,
+		sessions:  make(map[string]*Session),
+		claimedBy: make(map[string]string),
+		onChange:  onChange,
 	}
 }
 
-// HandleEvent processes a Claude Code hook event and updates session state.
-func (sm *StateManager) HandleEvent(event HookEvent) {
+// HandleEvent processes a normalized hook event and updates session state.
+func (sm *StateManager) HandleEvent(event NormalizedEvent) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
-	sessionID := event.SessionID
-	if sessionID == "" {
-		sessionID = "default"
+	agent := event.Agent
+	if agent == "" {
+		agent = "claude"
+	}
+
+	rawID := event.SessionID
+	if rawID == "" {
+		rawID = "default"
+	}
+
+	// Deduplicate Grok's Claude Code compatibility layer: Grok also executes
+	// hooks from ~/.claude/settings.json using the same raw session_id. Once
+	// Grok claims a raw session ID, ignore duplicate claude events for it and
+	// evict any claude ghost session that arrived milliseconds earlier.
+	if rawID != "default" {
+		if agent == "claude" {
+			if sm.claimedBy[rawID] == "grok" {
+				return
+			}
+		} else if agent == "grok" {
+			sm.claimedBy[rawID] = "grok"
+			ghostID := "claude:" + rawID
+			if ghost, hasGhost := sm.sessions[ghostID]; hasGhost {
+				cwd := ghost.CWD
+				delete(sm.sessions, ghostID)
+				sm.onChange(StateUpdate{
+					SessionID: ghostID,
+					Agent:     "claude",
+					State:     StateDisconnected,
+					CWD:       cwd,
+					Timestamp: time.Now().UnixMilli(),
+				})
+			}
+		}
+	}
+
+	// Namespace by agent so IDs from different tools never collide.
+	sessionID := agent + ":" + rawID
+
+	if event.EventName == "SessionEnd" {
+		if session, exists := sm.sessions[sessionID]; exists {
+			cwd := session.CWD
+			delete(sm.sessions, sessionID)
+			sm.onChange(StateUpdate{
+				SessionID: sessionID,
+				Agent:     agent,
+				State:     StateDisconnected,
+				CWD:       cwd,
+				Timestamp: time.Now().UnixMilli(),
+			})
+		}
+		return
 	}
 
 	session, exists := sm.sessions[sessionID]
 	if !exists {
 		session = &Session{
 			ID:    sessionID,
+			Agent: agent,
 			State: StateDisconnected,
 		}
 		sm.sessions[sessionID] = session
@@ -75,29 +139,24 @@ func (sm *StateManager) HandleEvent(event HookEvent) {
 	var newState SessionState
 	var toolName string
 
-	switch event.HookEventName {
+	switch event.EventName {
 	case "SessionStart":
 		newState = StateIdle
 
-	case "UserPromptSubmit":
+	case "UserPromptSubmit", "PreInvocation":
 		newState = StateThinking
 
 	case "PreToolUse":
 		newState = StateToolActive
 		toolName = event.ToolName
 
-	case "PostToolUse":
-		// Tool finished, but Claude is still processing (may call more tools)
+	case "PostToolUse", "PostToolUseFailure", "PostInvocation", "PermissionDenied":
+		// Tool finished or was denied; the agent continues processing.
 		newState = StateThinking
 
-	case "PostToolUseFailure":
-		// PostToolUse only fires on success — without this, a failing tool
-		// leaves the session stuck in tool_active/waiting_permission.
-		newState = StateThinking
-
-	case "PermissionDenied":
-		// Denied prompt: Claude continues processing the denial.
-		newState = StateThinking
+	case "PermissionRequest":
+		// Codex CLI fires PermissionRequest when awaiting user approval.
+		newState = StateWaitingPermission
 
 	case "Notification":
 		if event.NotificationType == "permission_prompt" {
@@ -107,7 +166,7 @@ func (sm *StateManager) HandleEvent(event HookEvent) {
 			return
 		}
 
-	case "Stop":
+	case "Stop", "StopFailure", "Interrupt":
 		newState = StateIdle
 
 	case "SessionEnd":
@@ -115,6 +174,7 @@ func (sm *StateManager) HandleEvent(event HookEvent) {
 		delete(sm.sessions, sessionID)
 		sm.onChange(StateUpdate{
 			SessionID: sessionID,
+			Agent:     agent,
 			State:     StateDisconnected,
 			CWD:       cwd,
 			Timestamp: time.Now().UnixMilli(),
@@ -125,6 +185,9 @@ func (sm *StateManager) HandleEvent(event HookEvent) {
 		return
 	}
 
+	now := time.Now()
+	session.UpdatedAt = now
+
 	// Only broadcast if state actually changed
 	if session.State == newState && session.ToolName == toolName {
 		return
@@ -132,15 +195,55 @@ func (sm *StateManager) HandleEvent(event HookEvent) {
 
 	session.State = newState
 	session.ToolName = toolName
-	session.UpdatedAt = time.Now()
 
 	sm.onChange(StateUpdate{
 		SessionID: sessionID,
+		Agent:     agent,
 		State:     newState,
 		ToolName:  toolName,
 		CWD:       session.CWD,
-		Timestamp: time.Now().UnixMilli(),
+		Timestamp: now.UnixMilli(),
 	})
+}
+
+// ReapStale removes sessions that have not emitted events within their TTL.
+// This cleans up agents without a SessionEnd hook (e.g. Antigravity) or
+// sessions whose CLI exited unexpectedly.
+func (sm *StateManager) ReapStale(now time.Time, idleTTL, activeTTL time.Duration) {
+	sm.mu.Lock()
+	var expired []StateUpdate
+	for id, s := range sm.sessions {
+		ttl := activeTTL
+		if s.State == StateIdle {
+			ttl = idleTTL
+		}
+		if now.Sub(s.UpdatedAt) >= ttl {
+			expired = append(expired, StateUpdate{
+				SessionID: id,
+				Agent:     s.Agent,
+				State:     StateDisconnected,
+				CWD:       s.CWD,
+				Timestamp: now.UnixMilli(),
+			})
+			delete(sm.sessions, id)
+		}
+	}
+	sm.mu.Unlock()
+
+	for _, upd := range expired {
+		sm.onChange(upd)
+	}
+}
+
+// StartReaper runs a periodic background sweep for stale sessions.
+func (sm *StateManager) StartReaper(interval, idleTTL, activeTTL time.Duration) {
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for now := range ticker.C {
+			sm.ReapStale(now, idleTTL, activeTTL)
+		}
+	}()
 }
 
 // GetSessions returns a snapshot of all active sessions.

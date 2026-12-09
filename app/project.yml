@@ -3,12 +3,12 @@ name: zydock
 options:
   bundleIdPrefix: com.wilson
   deploymentTarget:
-    macOS: "13.0"
+    macOS: "26.0"
 
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
     # No dock icon — this is a background agent app
     LSUIElement: YES
 

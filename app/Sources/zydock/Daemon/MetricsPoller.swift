@@ -53,8 +53,12 @@ struct SystemMetrics: Codable {
 
 class MetricsPoller: ObservableObject {
     @Published var metrics: SystemMetrics?
+    /// Normalized 0...1 history (~60s at 3s polling intervals).
+    @Published private(set) var cpuHistory: [Double] = []
+    @Published private(set) var ramHistory: [Double] = []
 
     private let url = URL(string: "http://localhost:6767/metrics")!
+    private let historyLimit = 20
     private var timer: Timer?
 
     func start() {
@@ -76,8 +80,19 @@ class MetricsPoller: ObservableObject {
                 return
             }
             DispatchQueue.main.async {
-                self?.metrics = m
+                guard let self else { return }
+                self.metrics = m
+                self.recordHistory(from: m)
             }
         }.resume()
+    }
+
+    private func recordHistory(from m: SystemMetrics) {
+        let cpu = min(1, max(0, m.cpuUsage / 100.0))
+        let ram = m.memTotalGB > 0 ? min(1, max(0, m.memUsedGB / m.memTotalGB)) : 0
+        cpuHistory.append(cpu)
+        if cpuHistory.count > historyLimit { cpuHistory.removeFirst(cpuHistory.count - historyLimit) }
+        ramHistory.append(ram)
+        if ramHistory.count > historyLimit { ramHistory.removeFirst(ramHistory.count - historyLimit) }
     }
 }

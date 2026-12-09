@@ -1,40 +1,99 @@
 import SwiftUI
 
+struct GlassTabSwitcher<Option: Hashable, Label: View>: View {
+    let title: String
+    let options: [Option]
+    @Binding var selection: Option
+    var segmentWidth: CGFloat? = nil
+    @ViewBuilder var label: (Option) -> Label
+
+    @Namespace private var indicator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        Group {
+            if reduceTransparency {
+                segments.background(Color(white: 0.18), in: Capsule())
+            } else {
+                segments.glassEffect(.regular.interactive(), in: .capsule)
+                    .overlay {
+                        // Keep the glass edge visible against the black notch.
+                        Capsule()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.24), .white.opacity(0.04), .white.opacity(0.12)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.5
+                            )
+                            .allowsHitTesting(false)
+                    }
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private var segments: some View {
+        HStack(spacing: Layout.tabSegmentSpacing) {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    selection = option
+                } label: {
+                    label(option)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(selection == option ? 1 : 0.75))
+                        .padding(.horizontal, segmentWidth == nil ? 9 : 0)
+                        .frame(width: segmentWidth)
+                        .frame(minWidth: 26, minHeight: 24)
+                        .background {
+                            if selection == option {
+                                Capsule()
+                                    .fill(.white.opacity(reduceTransparency ? 0.28 : 0.20))
+                                    .matchedGeometryEffect(id: "selection", in: indicator)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(NotchPressStyle())
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        }
+        .padding(Layout.tabSwitcherPadding)
+        .fixedSize()
+    }
+}
+
 struct NotchTabBar: View {
     @Binding var selected: String
-    var itemSize: CGFloat
     var appear: Bool = true
     @ObservedObject var registry: ModuleRegistry = .shared
 
-    private let spacing: CGFloat = 4
-
-    var body: some View {
-        HStack(spacing: spacing) {
-            ForEach(Array(registry.tabs.enumerated()), id: \.element.id) { idx, t in
-                tab(id: t.id, icon: t.icon)
-                    .popIn(appear, order: idx)
+    /// The panel changes size with the tab, so the change runs in a spring.
+    private var animatedSelection: Binding<String> {
+        Binding(
+            get: { selected },
+            set: { id in
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { selected = id }
             }
-        }
+        )
     }
 
-    private func tab(id: String, icon: String) -> some View {
-        let isSelected = selected == id
-        return Button {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                selected = id
+    var body: some View {
+        GlassTabSwitcher(
+            title: "Tab", options: registry.tabs.map(\.id), selection: animatedSelection,
+            segmentWidth: Layout.notchTabWidth
+        ) { id in
+            if let tab = registry.tabs.first(where: { $0.id == id }) {
+                Image(systemName: tab.icon)
+                    .accessibilityLabel(tab.title)
             }
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(
-                    isSelected
-                        ? Color.white
-                        : Color.white.opacity(0.45)
-                )
-                .frame(width: itemSize, height: itemSize)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(NotchPressStyle())
+        .opacity(appear ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: appear)
     }
 }
 

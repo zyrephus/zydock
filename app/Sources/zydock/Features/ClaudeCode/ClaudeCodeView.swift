@@ -7,7 +7,7 @@ struct ClaudeCodeView: View {
         VStack(alignment: .leading, spacing: 8) {
             header
 
-            if sessionState.state == .disconnected {
+            if !sessionState.isConnected {
                 statusRow(color: .gray, text: "daemon offline")
                     .transition(.opacity)
             } else if sessionState.activeSessions.isEmpty {
@@ -21,7 +21,7 @@ struct ClaudeCodeView: View {
                 .transition(.opacity)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
                         ForEach(sessionState.activeSessions) { session in
                             sessionRow(session)
                                 .transition(.opacity)
@@ -34,14 +34,14 @@ struct ClaudeCodeView: View {
         }
         .padding(.horizontal, Layout.horizontalPadding)
         .padding(.top, 2)
-        .padding(.bottom, 20)
+        .padding(.bottom, Layout.contentPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeInOut(duration: 0.25), value: sessionState.activeSessions.map(\.id))
     }
 
     private var header: some View {
         HStack {
-            Text("Claude Code")
+            Text("Agents")
                 .font(.system(size: Typography.primary, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.5))
 
@@ -66,135 +66,39 @@ struct ClaudeCodeView: View {
     }
 
     private func sessionRow(_ session: SessionInfo) -> some View {
-        HStack(spacing: 10) {
-            AnimatedDot(state: session.state)
+        HStack(spacing: 8) {
+            SessionBar(state: session.state)
+                .frame(height: 12)
 
-            Text(label(for: session))
-                .font(.system(size: Typography.primary, weight: .medium, design: .monospaced))
+            AgentIcon(agent: session.agent, size: 13)
+                .foregroundStyle(.white.opacity(0.85))
+                .help(session.agent.displayName)
+
+            Text(session.project)
+                .font(.system(size: Typography.primary, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Text(session.activity)
+                .font(.system(size: Typography.primary, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.6))
+                .lineLimit(1)
                 .contentTransition(.opacity)
                 .animation(.easeInOut(duration: 0.2), value: session.state)
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Text(directoryLabel(for: session))
+            Text(session.since, style: .timer)
                 .font(.system(size: Typography.primary, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.5))
-                .lineLimit(1)
-                .truncationMode(.middle)
         }
-    }
-
-    private func directoryLabel(for session: SessionInfo) -> String {
-        let shortID = "#\(String(session.id.prefix(6)))"
-        if let cwd = session.cwd, !cwd.isEmpty {
-            return "\((cwd as NSString).lastPathComponent) \(shortID)"
-        }
-        return shortID
-    }
-
-    private func label(for session: SessionInfo) -> String {
-        switch session.state {
-        case .disconnected:      return "offline"
-        case .idle:              return "idle"
-        case .thinking:          return "thinking..."
-        case .toolActive:        return session.tool ?? "running tool"
-        case .waitingPermission: return "needs input"
-        }
-    }
-}
-
-extension DockState {
-    var loaderPattern: LoaderPattern? {
-        switch self {
-        case .idle:              return LoaderKind.idleGreen.pattern
-        case .thinking:          return LoaderKind.frame.pattern
-        case .toolActive:        return LoaderKind.frameAmber.pattern
-        case .waitingPermission: return LoaderKind.waveTLBR.pattern
-        default:                 return nil
-        }
-    }
-
-    var attentionPriority: Int {
-        switch self {
-        case .waitingPermission: return 4
-        case .toolActive:        return 3
-        case .thinking:          return 2
-        case .idle:              return 1
-        case .disconnected:      return 0
-        }
-    }
-}
-
-struct SessionLoaderView: View {
-    let state: DockState
-
-    var body: some View {
-        if let pattern = state.loaderPattern {
-            PixelLoader(pattern: pattern)
-        } else {
-            Color.clear
-        }
-    }
-}
-
-struct AnimatedDot: View {
-    let state: DockState
-    @State private var isPulsing = false
-
-    var body: some View {
-        if let pattern = state.loaderPattern {
-            PixelLoader(pattern: pattern)
-                .frame(width: 14, height: 14)
-        } else {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-                .opacity(isPulsing ? 0.2 : 1.0)
-                .scaleEffect(isPulsing ? 0.65 : 1.0)
-                .onAppear { startPulse() }
-                .onChange(of: state) { _ in restartPulse() }
-        }
-    }
-
-    private var shouldPulse: Bool {
-        false
-    }
-
-    private var pulseSpeed: Double {
-        switch state {
-        case .waitingPermission: return 0.5
-        case .toolActive:        return 0.75
-        default:                 return 1.0
-        }
-    }
-
-    private var color: Color {
-        switch state {
-        case .disconnected:      return .gray
-        case .idle:              return .green
-        case .thinking:          return .blue
-        case .toolActive:        return .cyan
-        case .waitingPermission: return .orange
-        }
-    }
-
-    private func startPulse() {
-        guard shouldPulse else { return }
-        withAnimation(.easeInOut(duration: pulseSpeed).repeatForever(autoreverses: true)) {
-            isPulsing = true
-        }
-    }
-
-    private func restartPulse() {
-        withAnimation(.easeInOut(duration: 0.15)) {
-            isPulsing = false
-        }
-        guard shouldPulse else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            withAnimation(.easeInOut(duration: pulseSpeed).repeatForever(autoreverses: true)) {
-                isPulsing = true
-            }
-        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(DockState.waitingPermission.color.opacity(session.state == .waitingPermission ? 0.16 : 0))
+        )
+        .accessibilityElement(children: .combine)
     }
 }

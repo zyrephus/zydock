@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Owns the Claude Code runtime (SessionState + WebSocketClient).
@@ -5,11 +6,14 @@ import Foundation
 /// when the Claude Code module is enabled.
 final class ClaudeCodeController: ObservableObject {
     @Published private(set) var sessionState: SessionState?
+    /// Every session change, for the notch peek.
+    let sessionChanges = PassthroughSubject<SessionInfo, Never>()
     private var wsClient: WebSocketClient?
 
     func activate() {
         guard sessionState == nil else { return }
         let state = SessionState()
+        state.onSessionChange = { [weak self] in self?.sessionChanges.send($0) }
         let client = WebSocketClient(state: state)
         self.sessionState = state
         self.wsClient = client

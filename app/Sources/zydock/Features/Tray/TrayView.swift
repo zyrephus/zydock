@@ -8,10 +8,10 @@ struct TrayView: View {
     @State private var copiedItemID: UUID?
     @State private var hoveredItemID: UUID?
     @State private var section: TraySection = .files
-    @Namespace private var pillNS
 
-    private enum TraySection {
-        case files, clipboard
+    private enum TraySection: String, CaseIterable {
+        case files = "Tray"
+        case clipboard = "Clipboard"
     }
 
     private let gridColumns = [
@@ -49,36 +49,9 @@ struct TrayView: View {
     // MARK: - Section toggle
 
     private var sectionToggle: some View {
-        HStack(spacing: 2) {
-            toggleButton("Tray", .files)
-            toggleButton("Clipboard", .clipboard)
+        GlassTabSwitcher(title: "Section", options: TraySection.allCases, selection: $section) { section in
+            Text(section.rawValue)
         }
-        .padding(2)
-        .background(Capsule().fill(Color.white.opacity(0.08)))
-    }
-
-    private func toggleButton(_ title: String, _ value: TraySection) -> some View {
-        Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
-                section = value
-            }
-        } label: {
-            Text(title)
-                .font(.system(size: Typography.secondary, weight: .medium))
-                .foregroundStyle(.white.opacity(section == value ? 0.95 : 0.5))
-                .animation(.easeInOut(duration: 0.2), value: section == value)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background {
-                    if section == value {
-                        Capsule()
-                            .fill(Color.white.opacity(0.15))
-                            .matchedGeometryEffect(id: "pill", in: pillNS)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Tray

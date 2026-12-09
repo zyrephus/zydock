@@ -17,6 +17,10 @@ enum Layout {
     static let contentPadding: CGFloat = 20
     /// Window-relative horizontal padding = shapeInset + contentPadding.
     static let horizontalPadding: CGFloat = shapeInset + contentPadding
+    static let tabSegmentSpacing: CGFloat = 2
+    static let tabSwitcherPadding: CGFloat = 3
+    static let notchTabWidth: CGFloat = 30
+    static let notchTabClearance: CGFloat = 6
     /// Small inward nudge applied to ear components so they don't sit too far outward.
     static let earInwardNudge: CGFloat = 1
     /// Height of the transient peek sliver below the collapsed notch.
@@ -27,8 +31,19 @@ enum Layout {
     static let expandedSize = CGSize(width: 550, height: 150)
     /// Expanded content area on the Tray tab: two rows of six cells.
     static let trayExpandedSize = CGSize(width: 640, height: 240)
+
+    static func expandedWidth(for preferredWidth: CGFloat, notchWidth: CGFloat) -> CGFloat {
+        let tabCount = CGFloat(ModuleRegistry.shared.all.count + 1)
+        let switcherWidth = tabCount * notchTabWidth
+            + (tabCount - 1) * tabSegmentSpacing + 2 * tabSwitcherPadding
+        let flankWidth = horizontalPadding + switcherWidth + notchTabClearance
+        return max(preferredWidth, notchWidth + 2 * flankWidth)
+    }
     /// Distance below the hardware notch over which black fades into the glass panel.
     static let glassFadeHeight: CGFloat = 56
+    /// UserDefaults key: 0 is a solid panel in the tint color, 0.5 is clear
+    /// glass, and 1 is no panel at all.
+    static let panelTransparencyKey = "panelTransparency"
 }
 
 /// Tint of the glass panel below the notch.

@@ -1,6 +1,6 @@
 # zydock
 
-A macOS notch widget to monitor Claude Code via hooks and a Go daemon backend.
+A notch widget for macOS 26 or later that tracks Claude Code, Codex CLI, Grok CLI, and Antigravity sessions via hooks and a Go daemon.
 
 ## Build
 

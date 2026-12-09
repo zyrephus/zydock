@@ -4,9 +4,17 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
+	"time"
 )
 
 func main() {
+	// Fast CLI shim mode for command-based hooks (e.g. `zydockd emit antigravity`).
+	if len(os.Args) >= 3 && os.Args[1] == "emit" {
+		runEmit(os.Args[2])
+		return
+	}
+
 	log.Println("zydockd starting...")
 
 	// Create the hub first (we need it for the onChange callback)
@@ -16,15 +24,17 @@ func main() {
 	state := NewStateManager(func(update StateUpdate) {
 		hub.Broadcast(update)
 	})
+	state.StartReaper(time.Minute, 30*time.Minute, 2*time.Hour)
 
 	hub = NewHub(state)
 	eventServer := NewEventServer(state)
 
 	collector := NewMetricsCollector()
 
-	// --- HTTP server on :SIX SEVEN SIX SEVEN (receives Claude Code hook events) ---
+	// --- HTTP server on :SIX SEVEN SIX SEVEN (receives agent hook events) ---
 	hookMux := http.NewServeMux()
 	hookMux.Handle("/events", eventServer)
+	hookMux.Handle("/events/", eventServer)
 	hookMux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("ok"))

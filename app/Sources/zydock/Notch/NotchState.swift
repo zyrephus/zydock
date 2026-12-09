@@ -2,6 +2,7 @@ import SwiftUI
 
 enum PeekKind: Equatable {
     case nowPlaying
+    case agent(SessionInfo)
 }
 
 final class NotchState: ObservableObject {
@@ -14,9 +15,10 @@ final class NotchState: ObservableObject {
     /// A file drag is in progress near the notch.
     @Published var isFileDragging = false
 
-    var expandedSize: CGSize {
-        selectedTabID == "tray" && ModuleRegistry.shared.isEnabled("tray")
+    func expandedSize(notchWidth: CGFloat) -> CGSize {
+        let preferred = selectedTabID == "tray" && ModuleRegistry.shared.isEnabled("tray")
             ? Layout.trayExpandedSize
             : Layout.expandedSize
+        return CGSize(width: Layout.expandedWidth(for: preferred.width, notchWidth: notchWidth), height: preferred.height)
     }
 }

@@ -122,6 +122,12 @@ final class NotchWindow {
         screenFrame = screen.frame
         notchH = max(screen.safeAreaInsets.top, 32)
         notchW = Self.physicalNotchWidth(for: screen)
+        if let host {
+            var view = host.rootView
+            view.notchHeight = notchH
+            view.notchWidth = notchW
+            host.rootView = view
+        }
 
         updateHoverZones()
 
@@ -252,12 +258,14 @@ final class NotchWindow {
     /// The panel takes the largest tab's rect; the shape animates between
     /// tab sizes inside it.
     private func expandedPanelFrame() -> NSRect {
-        expandedFrame(Layout.trayExpandedSize)
+        let tray = Layout.trayExpandedSize
+        let width = Layout.expandedWidth(for: tray.width, notchWidth: notchW)
+        return expandedFrame(CGSize(width: width, height: tray.height))
     }
 
     private func updateHoverZones() {
         collapsedZone = collapsedFrame()
-        expandedHoverZone = expandedFrame(state.expandedSize)
+        expandedHoverZone = expandedFrame(state.expandedSize(notchWidth: notchW))
             .insetBy(dx: -collapseMargin, dy: -collapseMargin)
         dragZone = collapsedZone.insetBy(dx: -dragApproach, dy: -dragApproach)
         zoneMinY = min(collapsedZone.minY, expandedHoverZone.minY, dragZone.minY)

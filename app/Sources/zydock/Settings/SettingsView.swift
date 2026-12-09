@@ -10,7 +10,7 @@ struct SettingsView: View {
     @ObservedObject private var registry: ModuleRegistry = .shared
     @AppStorage("weatherUnit") private var weatherUnit: String = TemperatureUnit.fahrenheit.rawValue
     @AppStorage(DefaultTab.key) private var defaultTabID: String = ""
-    @AppStorage("glassSheet") private var glassSheet = true
+    @AppStorage(Layout.panelTransparencyKey) private var panelTransparency = 0.3
     @AppStorage(GlassTint.key) private var glassTint = GlassTint.black.rawValue
 
     var body: some View {
@@ -75,20 +75,23 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
 
-                if #available(macOS 26.0, *) {
-                    Toggle("Glass panel", isOn: $glassSheet)
-                    HStack {
-                        Text("Tint")
-                        Spacer()
-                        ForEach(GlassTint.allCases) { tint in
-                            tintSwatch(tint)
-                        }
-                    }
-                    .disabled(!glassSheet)
-                    Text("The panel below the notch shows the desktop through Liquid Glass. Turn off for solid black.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                Slider(value: $panelTransparency, in: 0...1) {
+                    Text("Transparency")
+                } minimumValueLabel: {
+                    Text("Solid")
+                } maximumValueLabel: {
+                    Text("None")
                 }
+                HStack {
+                    Text("Tint")
+                    Spacer()
+                    ForEach(GlassTint.allCases) { tint in
+                        tintSwatch(tint)
+                    }
+                }
+                Text("How much of the desktop shows through the panel. The left end is solid tint color, the middle is clear Liquid Glass, and the right end has no panel.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
 
             Section("Modules") {

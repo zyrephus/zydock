@@ -68,8 +68,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, s := range sessions {
 		update := StateUpdate{
 			SessionID: s.ID,
+			Agent:     s.Agent,
 			State:     s.State,
 			ToolName:  s.ToolName,
+			CWD:       s.CWD,
 			Timestamp: s.UpdatedAt.UnixMilli(),
 		}
 		data, _ := json.Marshal(update)

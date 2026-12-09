@@ -37,6 +37,7 @@
 		DCF24035DBDD9BCC6D4446D2 /* WeatherManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB1B8A496E27B2674511856 /* WeatherManager.swift */; };
 		E13285AA78089DF716DB34FE /* TrayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37F016A014A0F39E0DA74374 /* TrayManager.swift */; };
 		E4123D46CB018B4411EEDC07 /* ClaudeCodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9CFA112ED5C73A7B47B3CBA /* ClaudeCodeView.swift */; };
+		E66C98D223211D07FA81B6A6 /* SessionBarsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50178AA9B8D0FFB9C37A56A /* SessionBarsView.swift */; };
 		E8ED558EAFD45D86F08E7EA6 /* LoadersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D33803455E0CC06D52C2B2 /* LoadersView.swift */; };
 		E9A44D076BAE0020CFE3429F /* zydockApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00227FCD57E48E945B9DAB05 /* zydockApp.swift */; };
 		EA958190D3FCBCB981A5DD4E /* HotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C229090C1EA2D7B39B63001 /* HotkeyManager.swift */; };
@@ -72,6 +73,7 @@
 		9285D50F59B0C02072B235BD /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		A0ED6701A807F81A0FC5E628 /* SystemModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemModule.swift; sourceTree = "<group>"; };
 		A422A1E006C1343FFA46D20C /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
+		B50178AA9B8D0FFB9C37A56A /* SessionBarsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionBarsView.swift; sourceTree = "<group>"; };
 		B9CFA112ED5C73A7B47B3CBA /* ClaudeCodeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCodeView.swift; sourceTree = "<group>"; };
 		BA74C03DFBEA19F4CF55E381 /* NotchWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchWindow.swift; sourceTree = "<group>"; };
 		BDB1B8A496E27B2674511856 /* WeatherManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherManager.swift; sourceTree = "<group>"; };
@@ -226,6 +228,7 @@
 				FBD0F304995502DE96DBA794 /* ClaudeCodeController.swift */,
 				D91201566BCB97BF5AB99FCD /* ClaudeCodeModule.swift */,
 				B9CFA112ED5C73A7B47B3CBA /* ClaudeCodeView.swift */,
+				B50178AA9B8D0FFB9C37A56A /* SessionBarsView.swift */,
 			);
 			path = ClaudeCode;
 			sourceTree = "<group>";
@@ -369,6 +372,7 @@
 				79E4F6D182ED707EED04167F /* NotchView.swift in Sources */,
 				F6E341DEB8BC0A2574588D94 /* NotchWindow.swift in Sources */,
 				A972657A6FB1FC724A16F563 /* NowPlayingManager.swift in Sources */,
+				E66C98D223211D07FA81B6A6 /* SessionBarsView.swift in Sources */,
 				2D144527F64C1BEB547206E1 /* SessionState.swift in Sources */,
 				45E242EF3A3D587800D62484 /* SettingsView.swift in Sources */,
 				7FDBB0B0814D76F268F9BF93 /* SettingsWindowController.swift in Sources */,
@@ -458,7 +462,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LSUIElement = YES;
-				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -516,7 +520,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LSUIElement = YES;
-				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
