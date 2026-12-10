@@ -67,8 +67,8 @@ export default function Home() {
               </div>
               <div className="lg:col-span-4 lg:pb-1">
                 <p className="text-[14px] leading-relaxed text-neutral-500">
-                  Files, clipboard history, and live coding agent sessions—all
-                  in one calm surface.
+                  Files, clipboard history, and live coding agent sessions, all
+                  in one place.
                 </p>
               </div>
             </div>
