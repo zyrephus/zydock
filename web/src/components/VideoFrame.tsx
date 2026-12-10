@@ -8,6 +8,7 @@ interface VideoFrameProps {
   aspectClass?: string;
   showNotchHint?: boolean;
   topBezel?: boolean;
+  className?: string;
 }
 
 export function VideoFrame({
@@ -16,6 +17,7 @@ export function VideoFrame({
   aspectClass = "aspect-[16/9]",
   showNotchHint = false,
   topBezel = false,
+  className = "",
 }: VideoFrameProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [hasVideo, setHasVideo] = useState(true);
@@ -31,7 +33,9 @@ export function VideoFrame({
   }, [hasVideo, src]);
 
   return (
-    <div className="w-full select-none overflow-hidden border border-neutral-200 bg-neutral-100">
+    <div
+      className={`w-full select-none overflow-hidden border border-neutral-200 bg-neutral-100 ${className}`}
+    >
       {topBezel && (
         <div aria-hidden="true" className="h-2.5 w-full bg-black" />
       )}
