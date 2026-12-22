@@ -59,7 +59,7 @@ struct OnboardingView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 14)
         }
-        .frame(width: 540, height: 500)
+        .frame(width: 540, height: 550)
         .background(ZydockChrome.windowBackground)
         .preferredColorScheme(.dark)
         .onAppear {
@@ -178,6 +178,20 @@ struct OnboardingView: View {
                         status: permissions.files,
                         onAllow: { permissions.requestFiles() },
                         onOpenSettings: { permissions.openFilesSettings() }
+                    )
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: "Music",
+                    subtitle: "Control playback in Apple Music and Spotify.",
+                    icon: "music.note"
+                ) {
+                    permissionControl(
+                        status: permissions.automation,
+                        onAllow: { permissions.requestAutomation() },
+                        onOpenSettings: { permissions.openAutomationSettings() }
                     )
                 }
 

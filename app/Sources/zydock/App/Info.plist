@@ -13,7 +13,7 @@
     <key>CFBundleShortVersionString</key>
     <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>8</string>
+    <string>9</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon.icns</string>
     <!-- No dock icon, no app switcher entry -->

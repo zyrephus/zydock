@@ -32,7 +32,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(calibratedWhite: 0.085, alpha: 1)
-        window.setContentSize(NSSize(width: 540, height: 500))
+        window.setContentSize(NSSize(width: 540, height: 550))
         window.delegate = self
         window.center()
         window.makeKeyAndOrderFront(nil)

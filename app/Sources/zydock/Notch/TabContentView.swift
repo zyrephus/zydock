@@ -123,9 +123,17 @@ private struct MusicSection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     titleBlock
                     Spacer(minLength: 2)
-                    controlsRow
+                    let players = nowPlaying.playersToConnect
+                    if players.isEmpty {
+                        controlsRow
+                            .disabled(!nowPlaying.hasMedia)
+                    } else {
+                        connectControl(players)
+                            .disabled(nowPlaying.isConnecting)
+                    }
                     if nowPlaying.hasMedia {
                         progressBlock
+                            .disabled(!players.isEmpty)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -133,6 +141,9 @@ private struct MusicSection: View {
             }
         }
         .padding(.trailing, 10)
+        .onChange(of: isExpanded, initial: true) { _, expanded in
+            if expanded { nowPlaying.refreshPlayers() }
+        }
     }
 
     private var titleBlock: some View {
@@ -159,6 +170,20 @@ private struct MusicSection: View {
             Spacer(minLength: 8)
             mediaButton("forward.fill") { nowPlaying.nextTrack() }
             Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func connectControl(_ players: [NowPlayingManager.Source]) -> some View {
+        if players.count == 1, let player = players.first {
+            Button("Connect \(player.rawValue)") { nowPlaying.connect(player) }
+                .buttonStyle(ZydockActionButtonStyle(prominent: true))
+        } else {
+            Menu("Connect Player") {
+                ForEach(players) { player in
+                    Button(player.rawValue) { nowPlaying.connect(player) }
+                }
+            }
         }
     }
 

@@ -633,6 +633,15 @@ private struct IntegrationsSettingsPane: View {
                         onAction: { permissions.requestFiles() },
                         onOpenSettings: { permissions.openFilesSettings() }
                     )
+                    SettingsDivider()
+                    permissionRow(
+                        title: "Music",
+                        subtitle: "Control playback in Apple Music and Spotify.",
+                        icon: "music.note",
+                        status: permissions.automation,
+                        onAction: { permissions.requestAutomation() },
+                        onOpenSettings: { permissions.openAutomationSettings() }
+                    )
                 }
             }
         }

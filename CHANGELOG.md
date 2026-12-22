@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.0] - 2026-12-22
 
+- **First-launch playback fix.** Connect Music or Spotify from the notch to grant Automation access and load the current track.
 - **Revamped Settings window.** A wider, custom dark sidebar layout organized into General, Appearance, Modules, Integrations, and About.
 - **Frictionless onboarding.** A quick 3-step first-launch setup for Launch at Login, optional permissions, and coding agent hooks—with no cold permission popups on startup.
 - **Launch at Login & Permissions hub.** Toggle Launch at Login directly in Onboarding or Settings, and view or grant Calendar, Location, Camera, Files & Folders, and Coding Agent hooks in one place.

@@ -19,9 +19,11 @@ class NowPlayingManager: ObservableObject {
     @Published var elapsedTime: Double = 0
     @Published var duration: Double = 0
 
-    private enum Source: String {
+    enum Source: String, CaseIterable, Identifiable {
         case music = "Music"
         case spotify = "Spotify"
+
+        var id: Self { self }
 
         var bundleID: String {
             switch self {
@@ -38,11 +40,23 @@ class NowPlayingManager: ObservableObject {
         }
     }
 
+    @Published private var automationStatus: [Source: OSStatus] = [:]
+    @Published private(set) var isConnecting = false
+
+    var playersToConnect: [Source] {
+        Source.allCases.filter { source in
+            guard activeSource == nil || activeSource == source else { return false }
+            return automationStatus[source] == OSStatus(errAEEventWouldRequireUserConsent)
+                || automationStatus[source] == OSStatus(errAEEventNotPermitted)
+        }
+    }
+
     private var activeSource: Source?
     private var progressTimer: Timer?
     private let playbackQueue = DispatchQueue(label: "com.wilson.zydock.playback", qos: .userInitiated)
     private var positionRevision = 0
     private var lastArtworkKey: String = ""
+    private var permissionObserver: NSObjectProtocol?
 
     init() {
         let dnc = DistributedNotificationCenter.default()
@@ -58,11 +72,21 @@ class NowPlayingManager: ObservableObject {
             name: Source.spotify.notificationName,
             object: nil
         )
-        seedFromRunningApps()
+        permissionObserver = NotificationCenter.default.addObserver(
+            forName: .zydockPermissionsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshPlayers()
+        }
+        refreshPlayers()
     }
 
     deinit {
         DistributedNotificationCenter.default().removeObserver(self)
+        if let permissionObserver {
+            NotificationCenter.default.removeObserver(permissionObserver)
+        }
         progressTimer?.invalidate()
     }
 
@@ -151,6 +175,7 @@ class NowPlayingManager: ObservableObject {
             if activeSource == .music { clear() }
             return
         }
+        let sourceChanged = activeSource != .music
         activeSource = .music
         title  = (info["Name"]   as? String) ?? ""
         artist = (info["Artist"] as? String) ?? ""
@@ -165,6 +190,7 @@ class NowPlayingManager: ObservableObject {
         // Music notifications don't carry position; fetch once per state change.
         fetchPosition(from: .music)
         updateProgressTimer()
+        if sourceChanged { refreshPlayers() }
     }
 
     @objc private func handleSpotifyNotification(_ note: Notification) {
@@ -175,6 +201,7 @@ class NowPlayingManager: ObservableObject {
             if activeSource == .spotify { clear() }
             return
         }
+        let sourceChanged = activeSource != .spotify
         activeSource = .spotify
         title  = (info["Name"]   as? String) ?? ""
         artist = (info["Artist"] as? String) ?? ""
@@ -193,6 +220,7 @@ class NowPlayingManager: ObservableObject {
             fetchPosition(from: .spotify)
         }
         updateProgressTimer()
+        if sourceChanged { refreshPlayers() }
     }
 
     private func clear() {
@@ -225,35 +253,78 @@ class NowPlayingManager: ObservableObject {
 
     // MARK: - Launch-time seed
 
-    /// Distributed notifications are fire-and-forget, so if a music app was
-    /// already running when we launched, we'd miss its current state until the
-    /// next play/pause. One AppleScript snapshot at init closes that gap.
-    private func seedFromRunningApps() {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self = self else { return }
-            if Self.isRunning(bundleID: Source.music.bundleID),
-               Self.hasAutomationPermission(bundleID: Source.music.bundleID),
-               let snap = Self.appleScriptSnapshot(source: .music) {
-                DispatchQueue.main.async { self.applySnapshot(snap, source: .music) }
-                return
+    /// Read already-running players without prompting, including tracks that
+    /// started before we subscribed to playback notifications.
+    func refreshPlayers() {
+        let shouldSeed = activeSource == nil
+        let revision = positionRevision
+        playbackQueue.async { [weak self] in
+            var statuses: [Source: OSStatus] = [:]
+            var currentTrack: (Source, Snapshot)?
+            for source in Source.allCases where Self.isRunning(bundleID: source.bundleID) {
+                let status = Self.automationPermission(for: source)
+                statuses[source] = status
+                if shouldSeed, currentTrack == nil, status == noErr,
+                   let snapshot = Self.appleScriptSnapshot(source: source), !snapshot.title.isEmpty {
+                    currentTrack = (source, snapshot)
+                }
             }
-            if Self.isRunning(bundleID: Source.spotify.bundleID),
-               Self.hasAutomationPermission(bundleID: Source.spotify.bundleID),
-               let snap = Self.appleScriptSnapshot(source: .spotify) {
-                DispatchQueue.main.async { self.applySnapshot(snap, source: .spotify) }
+            DispatchQueue.main.async { [statuses, currentTrack] in
+                guard let self else { return }
+                let previousStatuses = self.automationStatus
+                self.automationStatus = statuses
+                if self.activeSource == nil, self.positionRevision == revision,
+                   let (source, snapshot) = currentTrack {
+                    self.applySnapshot(snapshot, source: source)
+                } else if let source = self.activeSource, let previousStatus = previousStatuses[source],
+                          previousStatus != noErr, statuses[source] == OSStatus(noErr) {
+                    self.refreshTrackDetails(from: source)
+                }
             }
         }
     }
 
-    private static func hasAutomationPermission(bundleID: String) -> Bool {
-        let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
-        let status = AEDeterminePermissionToAutomateTarget(
+    func connect(_ source: Source) {
+        guard !isConnecting else { return }
+        isConnecting = true
+        let revision = positionRevision
+        playbackQueue.async { [weak self] in
+            let previousStatus = Self.automationPermission(for: source)
+            let status = previousStatus == errAEEventWouldRequireUserConsent
+                ? Self.automationPermission(for: source, askUserIfNeeded: true) : previousStatus
+            let snapshot = status == noErr ? Self.appleScriptSnapshot(source: source) : nil
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isConnecting = false
+                self.automationStatus[source] = status
+                if previousStatus == errAEEventNotPermitted {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } else if status == noErr {
+                    if self.activeSource == nil, self.positionRevision == revision, let snapshot {
+                        self.applySnapshot(snapshot, source: source)
+                    } else if self.activeSource == source {
+                        self.refreshTrackDetails(from: source)
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshTrackDetails(from source: Source) {
+        fetchPosition(from: source)
+        if artwork == nil { fetchArtworkViaAppleScript(source: source) }
+    }
+
+    private static func automationPermission(for source: Source, askUserIfNeeded: Bool = false) -> OSStatus {
+        let target = NSAppleEventDescriptor(bundleIdentifier: source.bundleID)
+        return AEDeterminePermissionToAutomateTarget(
             target.aeDesc,
             typeWildCard,
             typeWildCard,
-            false
+            askUserIfNeeded
         )
-        return status == noErr
     }
 
     private struct Snapshot {
@@ -326,6 +397,7 @@ class NowPlayingManager: ObservableObject {
     private func fetchPosition(from source: Source) {
         let revision = positionRevision
         playbackQueue.async { [weak self] in
+            guard Self.automationPermission(for: source) == noErr else { return }
             let script = """
             tell application "\(source.rawValue)"
                 try
@@ -395,7 +467,9 @@ class NowPlayingManager: ObservableObject {
             // Local library tracks expose artwork bytes via AppleScript. Apple
             // Music streamed tracks return 0 artworks even when art is shown,
             // so fall back to the iTunes Search API by title+artist.
-            let image = Self.loadArtwork(source: source)
+            let localArtwork = Self.automationPermission(for: source) == noErr
+                ? Self.loadArtwork(source: source) : nil
+            let image = localArtwork
                 ?? (source == .music ? Self.lookupITunesArtwork(title: title, artist: artist, album: album) : nil)
             DispatchQueue.main.async {
                 guard let self = self, self.lastArtworkKey == key else { return }

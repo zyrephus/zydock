@@ -3,6 +3,7 @@ import EventKit
 import CoreLocation
 import AVFoundation
 import AppKit
+import ApplicationServices
 import Combine
 
 extension Notification.Name {
@@ -31,6 +32,7 @@ final class PermissionsManager: NSObject, ObservableObject {
     @Published private(set) var location: Status = .notDetermined
     @Published private(set) var camera: Status = .notDetermined
     @Published private(set) var files: Status = .notDetermined
+    @Published private(set) var automation: Status = .notDetermined
 
     static let filesRequestedKey = "filesPermissionRequested"
 
@@ -63,11 +65,13 @@ final class PermissionsManager: NSObject, ObservableObject {
         let prevLoc = location
         let prevCam = camera
         let prevFiles = files
+        let prevAuto = automation
 
         let nextCal = currentCalendarStatus()
         let nextLoc = currentLocationStatus()
         let nextCam = currentCameraStatus()
         let nextFiles = currentFilesStatus()
+        let nextAuto = currentAutomationStatus()
 
         // Guard against transient TCC cache lag right after granting a permission,
         // where macOS briefly reports .notDetermined before settling on .authorized.
@@ -83,8 +87,11 @@ final class PermissionsManager: NSObject, ObservableObject {
         if !(prevFiles == .authorized && nextFiles == .notDetermined) {
             files = nextFiles
         }
+        if !(prevAuto == .authorized && nextAuto == .notDetermined) {
+            automation = nextAuto
+        }
 
-        if prevCal != calendar || prevLoc != location || prevCam != camera || prevFiles != files {
+        if prevCal != calendar || prevLoc != location || prevCam != camera || prevFiles != files || prevAuto != automation {
             NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
         }
     }
@@ -171,6 +178,56 @@ final class PermissionsManager: NSObject, ObservableObject {
         openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
     }
 
+    // MARK: - Automation (Music & Spotify)
+
+    private static let mediaBundleIDs = ["com.spotify.client", "com.apple.Music"]
+
+    func requestAutomation() {
+        if automation == .denied {
+            openAutomationSettings()
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // Prefer currently running media apps; fall back to Music.app so the
+            // system Automation prompt can still be triggered when neither is open.
+            let running = Self.mediaBundleIDs.filter {
+                !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+            }
+            let targets = running.isEmpty ? ["com.apple.Music"] : running
+            var anyAuthorized = false
+            var anyDenied = false
+            for bundleID in targets {
+                let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
+                let status = AEDeterminePermissionToAutomateTarget(
+                    target.aeDesc,
+                    typeWildCard,
+                    typeWildCard,
+                    true
+                )
+                if status == noErr {
+                    anyAuthorized = true
+                } else if status == OSStatus(errAEEventNotPermitted) {
+                    anyDenied = true
+                }
+            }
+            Task { @MainActor in
+                guard let self else { return }
+                if anyAuthorized {
+                    self.automation = .authorized
+                } else if anyDenied {
+                    self.automation = .denied
+                } else {
+                    self.automation = self.currentAutomationStatus()
+                }
+                NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
+            }
+        }
+    }
+
+    func openAutomationSettings() {
+        openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
+    }
+
     // MARK: - Private status readers
 
     private func currentCalendarStatus() -> Status {
@@ -218,6 +275,29 @@ final class PermissionsManager: NSObject, ObservableObject {
         }
         let desktopPath = NSHomeDirectory() + "/Desktop"
         return (try? FileManager.default.contentsOfDirectory(atPath: desktopPath)) != nil ? .authorized : .denied
+    }
+
+    private func currentAutomationStatus() -> Status {
+        var anyDenied = false
+        for bundleID in Self.mediaBundleIDs {
+            guard !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty else {
+                continue
+            }
+            let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
+            let status = AEDeterminePermissionToAutomateTarget(
+                target.aeDesc,
+                typeWildCard,
+                typeWildCard,
+                false
+            )
+            if status == noErr {
+                return .authorized
+            }
+            if status == OSStatus(errAEEventNotPermitted) {
+                anyDenied = true
+            }
+        }
+        return anyDenied ? .denied : .notDetermined
     }
 
     private func openSystemSettings(_ urlString: String) {
