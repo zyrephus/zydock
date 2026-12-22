@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import SQLite3
 
 /// In-process HTTP/1.1 hook server listening on port 6767 using Network.framework.
 /// Replaces the standalone Go daemon (`zydockd`) for receiving lifecycle hook events
@@ -13,9 +14,12 @@ final class HookServer {
     private let activeTTL: TimeInterval = 2 * 60 * 60
     private let reaperInterval: TimeInterval = 60
     private let maxRequestBytes = 4 * 1024 * 1024
+    private let antigravityConversations = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)
 
     private var listener: NWListener?
     private var reaperTimer: DispatchSourceTimer?
+    private var antigravityTimer: DispatchSourceTimer?
     private var shouldRun = false
 
     private var sessions: [String: SessionRecord] = [:]
@@ -49,6 +53,7 @@ final class HookServer {
             self.shouldRun = true
             self.startListener()
             self.startReaper()
+            self.startAntigravityMonitor()
         }
     }
 
@@ -58,6 +63,8 @@ final class HookServer {
             self.shouldRun = false
             self.reaperTimer?.cancel()
             self.reaperTimer = nil
+            self.antigravityTimer?.cancel()
+            self.antigravityTimer = nil
             self.listener?.stateUpdateHandler = nil
             self.listener?.newConnectionHandler = nil
             self.listener?.cancel()
@@ -69,16 +76,7 @@ final class HookServer {
     /// Returns a snapshot of `StateUpdate` values for all currently active sessions.
     func snapshotUpdates() -> [StateUpdate] {
         queue.sync {
-            sessions.values.map { session in
-                StateUpdate(
-                    sessionID: session.id,
-                    agent: AgentKind(rawValue: session.agent) ?? .unknown,
-                    state: session.state,
-                    tool: session.toolName.isEmpty ? nil : session.toolName,
-                    cwd: session.cwd.isEmpty ? nil : session.cwd,
-                    ts: Self.unixMillis(session.updatedAt)
-                )
-            }
+            sessions.values.map(\.stateUpdate)
         }
     }
 
@@ -171,6 +169,53 @@ final class HookServer {
         for update in expired {
             emit(update)
         }
+    }
+
+    // MARK: - Antigravity CLI Approvals
+
+    private func startAntigravityMonitor() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(200))
+        timer.setEventHandler { [weak self] in
+            self?.refreshAntigravityApprovals()
+        }
+        antigravityTimer = timer
+        timer.resume()
+    }
+
+    private func refreshAntigravityApprovals() {
+        for (id, var session) in sessions where session.agent == "antigravity" && session.hookState != .idle {
+            let rawID = id.dropFirst("antigravity:".count)
+            guard let conversationID = UUID(uuidString: String(rawID)) else { continue }
+            let database = antigravityConversations
+                .appendingPathComponent(conversationID.uuidString.lowercased() + ".db")
+            guard let waiting = Self.hasAntigravityApproval(in: database),
+                  waiting != session.hasAntigravityApproval else { continue }
+
+            let previousState = session.state
+            session.hasAntigravityApproval = waiting
+            if session.state != previousState {
+                session.updatedAt = Date()
+                emit(session.stateUpdate)
+            }
+            sessions[id] = session
+        }
+    }
+
+    private static func hasAntigravityApproval(in url: URL) -> Bool? {
+        var database: OpaquePointer?
+        let result = sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil)
+        defer { sqlite3_close(database) }
+        guard result == SQLITE_OK else { return nil }
+
+        // agy stores CORTEX_STEP_STATUS_WAITING (9) while the tool awaits a response.
+        // A normal read-only connection sees updates in the write-ahead log.
+        let sql = "SELECT EXISTS(SELECT 1 FROM steps WHERE status = 9)"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return sqlite3_column_int(statement, 0) != 0
     }
 
     // MARK: - HTTP/1.1 Connection Handling
@@ -505,7 +550,7 @@ final class HookServer {
         var session = sessions[sessionID] ?? SessionRecord(
             id: sessionID,
             agent: agent,
-            state: .disconnected,
+            hookState: .disconnected,
             toolName: "",
             cwd: "",
             updatedAt: Date()
@@ -549,25 +594,19 @@ final class HookServer {
         }
 
         let now = Date()
+        let previousState = session.state
+        let previousTool = session.toolName
         session.updatedAt = now
-
-        if session.state == newState && session.toolName == toolName {
-            sessions[sessionID] = session
-            return
+        session.hookState = newState
+        if newState == .idle {
+            session.hasAntigravityApproval = false
         }
-
-        session.state = newState
         session.toolName = toolName
         sessions[sessionID] = session
 
-        emit(StateUpdate(
-            sessionID: sessionID,
-            agent: agentKind,
-            state: newState,
-            tool: toolName.isEmpty ? nil : toolName,
-            cwd: session.cwd.isEmpty ? nil : session.cwd,
-            ts: Self.unixMillis(now)
-        ))
+        if session.state != previousState || toolName != previousTool {
+            emit(session.stateUpdate)
+        }
     }
 
     private func emit(_ update: StateUpdate) {
@@ -579,7 +618,7 @@ final class HookServer {
         }
     }
 
-    private static func unixMillis(_ date: Date) -> Int64 {
+    fileprivate static func unixMillis(_ date: Date) -> Int64 {
         Int64(date.timeIntervalSince1970 * 1000)
     }
 }
@@ -641,10 +680,26 @@ private struct NormalizedEvent {
 private struct SessionRecord: Encodable {
     let id: String
     let agent: String
-    var state: DockState
+    var hookState: DockState
+    var hasAntigravityApproval = false
     var toolName: String
     var cwd: String
     var updatedAt: Date
+
+    var state: DockState {
+        hasAntigravityApproval ? .waitingPermission : hookState
+    }
+
+    var stateUpdate: StateUpdate {
+        StateUpdate(
+            sessionID: id,
+            agent: AgentKind(rawValue: agent) ?? .unknown,
+            state: state,
+            tool: toolName.isEmpty ? nil : toolName,
+            cwd: cwd.isEmpty ? nil : cwd,
+            ts: HookServer.unixMillis(updatedAt)
+        )
+    }
 
     enum CodingKeys: String, CodingKey {
         case id = "session_id"
