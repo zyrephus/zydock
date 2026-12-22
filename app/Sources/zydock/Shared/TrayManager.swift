@@ -67,6 +67,7 @@ final class TrayManager: ObservableObject {
     private let maxClipboardItems = 20
     private var fileMonitor: DispatchSourceFileSystemObject?
     private var monitorFD: Int32 = -1
+    private var permissionObserver: NSObjectProtocol?
 
     func start() {
         lastChangeCount = NSPasteboard.general.changeCount
@@ -75,12 +76,24 @@ final class TrayManager: ObservableObject {
             self?.checkClipboard()
         }
         pruneCacheDir()
-        installScreenshotMonitor()
+        if permissionObserver == nil {
+            permissionObserver = NotificationCenter.default.addObserver(
+                forName: .zydockPermissionsDidChange, object: nil, queue: .main
+            ) { [weak self] _ in
+                guard let self, self.fileMonitor == nil,
+                      UserDefaults.standard.bool(forKey: PermissionsManager.filesRequestedKey) else { return }
+                self.installScreenshotMonitor()
+            }
+        }
+        if UserDefaults.standard.bool(forKey: PermissionsManager.filesRequestedKey) {
+            installScreenshotMonitor()
+        }
     }
 
     /// Re-attempt monitor setup after the user (presumably) granted Desktop
     /// access in System Settings. No-op if already authorized.
     func requestScreenshotAccess() {
+        UserDefaults.standard.set(true, forKey: PermissionsManager.filesRequestedKey)
         installScreenshotMonitor()
     }
 
@@ -105,6 +118,10 @@ final class TrayManager: ObservableObject {
     func stop() {
         clipboardTimer?.invalidate()
         clipboardTimer = nil
+        if let permissionObserver {
+            NotificationCenter.default.removeObserver(permissionObserver)
+            self.permissionObserver = nil
+        }
         fileMonitor?.cancel()
         fileMonitor = nil
         if monitorFD >= 0 {

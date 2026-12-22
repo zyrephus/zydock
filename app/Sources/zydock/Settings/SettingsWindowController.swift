@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class SettingsWindowController {
     static let shared = SettingsWindowController()
 
@@ -14,14 +15,23 @@ final class SettingsWindowController {
             return
         }
 
-        let host = NSHostingController(rootView: SettingsView())
+        let host = SettingsView.makeHostingController()
         let window = NSWindow(contentViewController: host)
         window.title = "zydock Settings"
-        window.styleMask = [.titled, .closable]
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 420, height: 360))
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(calibratedWhite: 0.085, alpha: 1)
+        window.setContentSize(NSSize(width: 740, height: 520))
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
+    }
+
+    func close() {
+        window?.close()
     }
 }

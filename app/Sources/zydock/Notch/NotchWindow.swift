@@ -7,6 +7,8 @@ import SwiftUI
 final class NotchWindow {
     private var panel: NSPanel?
     private var host: NSHostingView<NotchView>?
+    private var glassWindow: NotchGlassWindow?
+    private var glassHost: NSHostingView<NotchGlassBackdrop>?
 
     private var screenFrame: NSRect = .zero
     private var positionOverride: CGPoint?
@@ -25,6 +27,7 @@ final class NotchWindow {
     private var localMonitor: Any?
     private var screenObserver: NSObjectProtocol?
     private var spaceObserver: NSObjectProtocol?
+    private var appActivationObserver: NSObjectProtocol?
     private var pendingCollapse: DispatchWorkItem?
     private var pendingFrameShrink: DispatchWorkItem?
     private var cancellables = Set<AnyCancellable>()
@@ -70,9 +73,11 @@ final class NotchWindow {
             notchHeight: notchH,
             notchWidth: notchW,
             earWidth: earExtension,
-            state: state
+            state: state,
+            setGlassVisible: { [weak self] visible in self?.setGlassVisible(visible) }
         )
         let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: frame.size)
         host.autoresizingMask = [.width, .height]
         self.host = host
@@ -92,12 +97,19 @@ final class NotchWindow {
 
         panel.orderFrontRegardless()
         self.panel = panel
+        attachGlassBackdrop(to: panel)
 
         updateHoverZones()
 
         installMouseMonitors()
         installScreenObserver()
         installSpaceObserver()
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.isExpanded, self.state.showsGlassBackdrop else { return }
+            self.finishCollapse()
+        }
 
         state.$peek
             .removeDuplicates()
@@ -131,11 +143,52 @@ final class NotchWindow {
         #endif
     }
 
+    private func attachGlassBackdrop(to panel: NSPanel) {
+        let window = NotchGlassWindow(contentRect: panel.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.hidesOnDeactivate = false
+        window.isExcludedFromWindowsMenu = true
+        window.isReleasedWhenClosed = false
+        window.level = panel.level
+        window.collectionBehavior = panel.collectionBehavior
+        window.animationBehavior = .none
+
+        let view = NotchGlassBackdrop(notchHeight: notchH, notchWidth: notchW, earWidth: earExtension, state: state)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        window.contentView = host
+        glassWindow = window
+        glassHost = host
+    }
+
+    private func setGlassVisible(_ visible: Bool) {
+        guard let panel, let glassWindow else { return }
+        if visible && state.showsGlassBackdrop {
+            guard glassWindow.parent !== panel else { return }
+            glassWindow.setFrame(panel.frame, display: false)
+            panel.addChildWindow(glassWindow, ordered: .below)
+            glassWindow.setLensEnabled(true)
+        } else if glassWindow.parent === panel {
+            glassWindow.setLensEnabled(false)
+            panel.removeChildWindow(glassWindow)
+            glassWindow.orderOut(nil)
+        }
+    }
+
+    private func setPanelFrame(_ frame: NSRect, display: Bool = true) {
+        panel?.setFrame(frame, display: display)
+        glassWindow?.setFrame(frame, display: display)
+    }
+
     deinit {
         if let m = globalMonitor { NSEvent.removeMonitor(m) }
         if let m = localMonitor { NSEvent.removeMonitor(m) }
         if let o = screenObserver { NotificationCenter.default.removeObserver(o) }
         if let o = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        if let o = appActivationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
     }
 
     private func installScreenObserver() {
@@ -169,17 +222,13 @@ final class NotchWindow {
         guard !pinned else { return }
         guard isExpanded || pendingFrameShrink != nil else { return }
         cancelPendingCollapse()
-        pendingFrameShrink?.cancel()
-        pendingFrameShrink = nil
         if isExpanded {
             isExpanded = false
             unregisterTabHotkeys()
             state.acknowledgesCollapse = true
             state.isExpanded = false
         }
-        state.snapID &+= 1
-        let target = state.peek != nil ? panelFrame(peekFrame()) : panelFrame(collapsedFrame())
-        panel?.setFrame(target, display: true)
+        finishCollapse()
     }
 
     /// Re-pick the notched screen, refresh cached geometry, and snap the
@@ -203,6 +252,12 @@ final class NotchWindow {
             view.notchWidth = notchW
             host.rootView = view
         }
+        if let glassHost {
+            var view = glassHost.rootView
+            view.notchHeight = notchH
+            view.notchWidth = notchW
+            glassHost.rootView = view
+        }
 
         #if DEBUG
         if labSnapshot != nil {
@@ -212,7 +267,7 @@ final class NotchWindow {
         #endif
         updateHoverZones()
 
-        panel?.setFrame(settledPanelFrame(), display: true)
+        setPanelFrame(settledPanelFrame())
     }
 
     private func installMouseMonitors() {
@@ -370,9 +425,13 @@ final class NotchWindow {
     private func handlePeekChange(_ peek: PeekKind?) {
         guard !isExpanded else { return }
         if peek != nil {
+            if state.showsGlassBackdrop {
+                finishCollapse()
+                return
+            }
             pendingFrameShrink?.cancel()
             pendingFrameShrink = nil
-            panel?.setFrame(panelFrame(peekFrame()), display: true)
+            setPanelFrame(panelFrame(peekFrame()))
         } else {
             scheduleFrameShrink()
         }
@@ -392,10 +451,14 @@ final class NotchWindow {
         }
         pendingFrameShrink?.cancel()
         pendingFrameShrink = nil
-        panel?.setFrame(expandedPanelFrame(), display: true)
+        setPanelFrame(expandedPanelFrame())
         state.peek = nil
         state.isExpanded = true
-        if state.labMode == nil { registerTabHotkeys() }
+        state.showsGlassBackdrop = true
+        if state.labMode == nil {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            registerTabHotkeys()
+        }
     }
 
     private func collapse() {
@@ -412,14 +475,22 @@ final class NotchWindow {
     private func scheduleFrameShrink() {
         pendingFrameShrink?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            self.pendingFrameShrink = nil
-            guard !self.isExpanded, self.state.peek == nil else { return }
-            self.panel?.setFrame(self.panelFrame(self.collapsedFrame()), display: true)
+            guard let self, !self.isExpanded, self.state.peek == nil else { return }
+            self.finishCollapse()
         }
         pendingFrameShrink = item
         let settleTime = state.labMode == nil ? 0.5 : max(0.65, state.timing.closeResponse * 2)
         DispatchQueue.main.asyncAfter(deadline: .now() + state.timing.time(settleTime), execute: item)
+    }
+
+    private func finishCollapse() {
+        pendingFrameShrink?.cancel()
+        pendingFrameShrink = nil
+        state.showsGlassBackdrop = false
+        setGlassVisible(false)
+        // Reset both SwiftUI surfaces before the shorter AppKit frame clips them.
+        state.snapID &+= 1
+        setPanelFrame(settledPanelFrame())
     }
 
     // MARK: - Tab cycling hotkeys (only registered while expanded)
@@ -498,6 +569,47 @@ final class NotchWindow {
             if gap > 0 { return gap }
         }
         return 200
+    }
+}
+
+/// The lens uses the compositor's key-window appearance while the foreground
+/// panel retains its normal input behavior. This window must stay borderless
+/// and omit `.nonactivatingPanel`, whose `becomeKey()` can take keyboard focus.
+private final class NotchGlassWindow: NSWindow {
+    private var lensEnabled = false
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    func setLensEnabled(_ enabled: Bool) {
+        guard enabled != lensEnabled else { return }
+        lensEnabled = enabled
+        if enabled {
+            // The appearance only sticks once the child has been ordered in.
+            DispatchQueue.main.async { [weak self] in self?.refreshLens() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.refreshLens() }
+        } else {
+            super.resignKey()
+        }
+    }
+
+    private func refreshLens() {
+        guard lensEnabled, isVisible else { return }
+        super.resignKey()
+        super.becomeKey()
+    }
+
+    override func resignKey() {
+        if !lensEnabled { super.resignKey() }
+    }
+
+    // AppKit can revoke key appearance separately from keyboard focus when
+    // another app activates. Keep that appearance on the click-through lens.
+    // If this private callback changes, the material still renders as glass.
+    // The separate lens-window approach is inspired by Isle (Matthew Hamilton).
+    @objc(_handleResignKeyAppearanceEvent)
+    private func releaseKeyAppearance() {
+        if !lensEnabled { super.resignKey() }
     }
 }
 
@@ -587,11 +699,13 @@ extension NotchWindow {
             state.isMirrorOpen = false
             state.selectedTabID = tab
             state.isExpanded = expanded
+            state.showsGlassBackdrop = expanded
             state.snapID &+= 1
         }
+        if !expanded { setGlassVisible(false) }
         pendingFrameShrink?.cancel()
         pendingFrameShrink = nil
-        panel?.setFrame(settledPanelFrame(), display: true)
+        setPanelFrame(settledPanelFrame())
         updateHoverZones()
     }
 
@@ -678,7 +792,7 @@ extension NotchWindow {
             // Preserve the starting size explicitly so window rounding never accumulates.
             let origin = CGPoint(x: (point.x - panelSize.width / 2).rounded(.down),
                                  y: (point.y - panelSize.height).rounded(.down))
-            panel.setFrame(CGRect(origin: origin, size: panelSize), display: false)
+            self.setPanelFrame(CGRect(origin: origin, size: panelSize), display: false)
             self.positionOverride = CGPoint(x: panel.frame.midX, y: panel.frame.maxY)
             self.updateHoverZones()
             if progress == 1 {

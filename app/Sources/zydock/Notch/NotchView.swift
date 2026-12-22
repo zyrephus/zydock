@@ -5,6 +5,7 @@ struct NotchView: View {
     var notchWidth: CGFloat
     var earWidth: CGFloat
     @ObservedObject var state: NotchState
+    var setGlassVisible: (Bool) -> Void
 
     private var expandedSize: CGSize { state.expandedSize(notchWidth: notchWidth) }
     private var expandedWidth: CGFloat { expandedSize.width }
@@ -35,27 +36,21 @@ struct NotchView: View {
     /// state doesn't fire a phantom track-change peek.
     @State private var peeksEnabledAfter = Date.distantFuture
 
-    @AppStorage(Layout.panelTransparencyKey) private var panelTransparency = 0.3
-    @AppStorage(GlassTint.key) private var glassTint = GlassTint.black.rawValue
+    @AppStorage(NotchBackground.key) private var backgroundStyle = NotchBackground.initial
+    @AppStorage(NotchGlassAppearance.tintRGBKey) private var glassTintRGB = NotchGlassAppearance.defaultTintRGB
+    @AppStorage(NotchGlassAppearance.tintOpacityKey) private var glassTintOpacity = NotchGlassAppearance.defaultTintOpacity
+    @AppStorage(NotchGlassAppearance.notchShadeKey) private var notchShade = NotchGlassAppearance.defaultNotchShade
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    private var geometry: NotchGeometry {
+        NotchGeometry(height: notchHeight, width: notchWidth, earWidth: earWidth, state: state)
+    }
     private var timing: NotchTiming { state.timing }
-    private var collapsedWidth: CGFloat { notchWidth + earWidth * 2 + state.skipBump }
-    private var isPeeking: Bool { state.peek != nil && !state.isExpanded }
-    private var shapeWidth: CGFloat { state.isExpanded ? expandedWidth : collapsedWidth }
-    private var shapeHeight: CGFloat {
-        if state.isExpanded { return notchHeight + expandedHeight }
-        return isPeeking ? notchHeight + Layout.peekHeight : notchHeight
-    }
-
-    /// The shape leads the whole sequence with a deliberate spring; a touch
-    /// stiffer on the way out so the notch settles shut. Once it's open, the
-    /// individual components spring in (see popIn).
-    private var shapeAnimation: Animation {
-        state.isExpanded
-            ? timing.animation(.spring(response: timing.openResponse, dampingFraction: 0.84))
-            : timing.animation(.spring(response: timing.closeResponse, dampingFraction: 0.92))
-    }
+    private var collapsedWidth: CGFloat { geometry.collapsedWidth }
+    private var isPeeking: Bool { geometry.isPeeking }
+    private var shapeWidth: CGFloat { geometry.size.width }
+    private var shapeHeight: CGFloat { geometry.size.height }
+    private var showsGlass: Bool { backgroundStyle == .liquidGlass && !reduceTransparency }
 
     /// Inverse of the content fades — ears vanish immediately on expand and
     /// fade back in (in place — see earsLayer's fixed width) as the shape
@@ -139,8 +134,8 @@ struct NotchView: View {
             .onChange(of: state.isFileDragging) { dragging in
                 if !dragging { state.isTrayDropTargeted = false }
             }
-            .animation(shapeAnimation, value: state.isExpanded)
-            .animation(timing.animation(.spring(response: 0.38, dampingFraction: 0.78)), value: isPeeking)
+            .animation(geometry.expansionAnimation, value: state.isExpanded)
+            .animation(geometry.peekAnimation, value: isPeeking)
             .id(state.snapID)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .allowsHitTesting(state.labMode != .scripted)
@@ -148,6 +143,9 @@ struct NotchView: View {
             // semantic colors resolve for dark.
             .environment(\.colorScheme, .dark)
             .environment(\.notchTiming, timing)
+            .onChange(of: showsGlass && state.showsGlassBackdrop, initial: true) { _, visible in
+                setGlassVisible(visible)
+            }
             .onChange(of: nowPlaying.title) { newTitle in
                 guard !newTitle.isEmpty, nowPlaying.isPlaying else { return }
                 playSkipBump()
@@ -170,8 +168,8 @@ struct NotchView: View {
             }
             .onAppear {
                 metrics.start()
-                calendar.start()
-                weather.start()
+                calendar.start(promptIfNeeded: false)
+                weather.start(promptIfNeeded: false)
                 syncModuleRuntimes()
                 peeksEnabledAfter = Date().addingTimeInterval(1.5)
             }
@@ -197,38 +195,62 @@ struct NotchView: View {
 
     // MARK: - Background
 
-    /// Black over the hardware notch, fading into a clear glass panel below
-    /// it. The transparency setting thins the tint layer up to its midpoint
-    /// and fades the glass out above it. Solid black with Reduce Transparency.
     @ViewBuilder
     private var notchBackground: some View {
-        let shape = NotchShape(bottomCornerRadius: state.isExpanded ? Layout.expandedBottomCornerRadius : Layout.bottomCornerRadius)
-        if reduceTransparency {
+        let shape = geometry.shape
+        if !showsGlass {
             shape.fill(Color.black)
         } else {
-            let tint = (GlassTint(rawValue: glassTint) ?? .black).color
-            Color.clear
-                .glassEffect(.clear, in: shape)
-                .opacity(min(1, 2 - 2 * panelTransparency))
-                .overlay(tint.opacity(max(0, 1 - 2 * panelTransparency)))
+            NotchGlassAppearance.tintColor(for: glassTintRGB).opacity(glassTintOpacity)
                 .overlay(alignment: .top) {
-                    VStack(spacing: 0) {
-                        Color.black.frame(height: notchHeight)
-                        LinearGradient(gradient: Self.glassFade, startPoint: .top, endPoint: .bottom)
-                            .frame(height: Layout.glassFadeHeight)
+                    LinearGradient(colors: [.black.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 14)
+                }
+                .overlay(alignment: .top) {
+                    if notchShade > 0 {
+                        // Extend above the panel so the blur follows the sides
+                        // into its top edge without curving inward there.
+                        let overhang: CGFloat = 16
+                        UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12)
+                            .fill(.black)
+                            .frame(width: notchWidth + 20 * notchShade, height: notchHeight + 18 * notchShade + overhang)
+                            .blur(radius: 12 * notchShade)
+                            .offset(y: -10 * notchShade - overhang)
                     }
+                }
+                .overlay {
+                    // Temper the native highlight, leaving a faint lower rim.
+                    shape.stroke(Self.lowerRimShade, lineWidth: 4)
+                    shape.stroke(Self.glassRim, lineWidth: 1)
+                }
+                .overlay {
+                    // The closed notch and peeks keep the hardware silhouette.
+                    // Reveal the glass on the same spring as the opening panel.
+                    Color.black.opacity(state.isExpanded ? 0 : 1)
                 }
                 .clipShape(shape)
         }
     }
 
-    /// Black to clear on a smootherstep curve. Its slope is zero at both
-    /// ends, so neither the black edge nor the glass edge shows a line.
-    private static let glassFade = Gradient(stops: (0...16).map { i in
-        let t = Double(i) / 16
-        let eased = t * t * t * (t * (t * 6 - 15) + 10)
-        return .init(color: .black.opacity(1 - eased), location: t)
-    })
+    private static let lowerRimShade = LinearGradient(
+        stops: [
+            .init(color: .clear, location: 0.8),
+            .init(color: .black.opacity(0.32), location: 1)
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+
+    private static let glassRim = LinearGradient(
+        stops: [
+            .init(color: .clear, location: 0),
+            .init(color: .white.opacity(0.05), location: 0.50),
+            .init(color: .white.opacity(0.09), location: 0.82),
+            .init(color: .white.opacity(0.22), location: 1)
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+    )
 
     // MARK: - Peek
 

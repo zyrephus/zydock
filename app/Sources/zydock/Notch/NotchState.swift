@@ -7,6 +7,8 @@ enum PeekKind: Equatable {
 
 final class NotchState: ObservableObject {
     @Published var isExpanded: Bool = false
+    // Keep the glass visible through the close animation until the frame settles.
+    @Published var showsGlassBackdrop = false
     @Published var selectedTabID: String = "home"
     /// Transient event surfaced as a small sliver under the collapsed notch.
     @Published var peek: PeekKind?

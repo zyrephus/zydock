@@ -17,6 +17,7 @@ final class CalendarManager: ObservableObject {
     private let store = EKEventStore()
     private let cal = Calendar.current
     private var changeObserver: NSObjectProtocol?
+    private var permissionObserver: NSObjectProtocol?
     private var refreshTimer: Timer?
     private var didStart = false
 
@@ -31,12 +32,15 @@ final class CalendarManager: ObservableObject {
         if let changeObserver {
             NotificationCenter.default.removeObserver(changeObserver)
         }
+        if let permissionObserver {
+            NotificationCenter.default.removeObserver(permissionObserver)
+        }
         refreshTimer?.invalidate()
     }
 
     // MARK: - Lifecycle
 
-    func start() {
+    func start(promptIfNeeded: Bool = true) {
         guard !didStart else { return }
         didStart = true
 
@@ -46,11 +50,17 @@ final class CalendarManager: ObservableObject {
             Task { @MainActor in self?.refresh() }
         }
 
+        permissionObserver = NotificationCenter.default.addObserver(
+            forName: .zydockPermissionsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
 
-        Task { await ensureAuthorizedAndRefresh(promptIfNeeded: true) }
+        Task { await ensureAuthorizedAndRefresh(promptIfNeeded: promptIfNeeded) }
     }
 
     func requestAccess() {

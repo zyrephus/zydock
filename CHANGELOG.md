@@ -5,6 +5,14 @@ All notable changes to zydock are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-22
+
+- **Revamped Settings window.** A wider, custom dark sidebar layout organized into General, Appearance, Modules, Integrations, and About.
+- **Frictionless onboarding.** A quick 3-step first-launch setup for Launch at Login, optional permissions, and coding agent hooks—with no cold permission popups on startup.
+- **Launch at Login & Permissions hub.** Toggle Launch at Login directly in Onboarding or Settings, and view or grant Calendar, Location, Camera, Files & Folders, and Coding Agent hooks in one place.
+- **In-app updates.** Check GitHub Releases from Settings and update & restart directly without leaving the app.
+- **Liquid Glass customization.** Fine-tune the Liquid Glass notch backdrop with Tint Color, Tint Opacity, and Notch Shading controls, or switch to Solid Black.
+
 ## [1.1.3] - 2026-12-09
 
 - **A new, cleaner look.** The main tabs and Tray/Clipboard switch have matching styles. The tabs stay clear of the MacBook notch, and you can adjust the panel's tint and transparency.

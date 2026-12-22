@@ -83,6 +83,7 @@ final class WeatherManager: NSObject, ObservableObject {
 
     private let locationManager = CLLocationManager()
     private var refreshTimer: Timer?
+    private var permissionObserver: NSObjectProtocol?
     private var didStart = false
     private var lastCoordinate: CLLocationCoordinate2D?
     private var inFlight: Task<Void, Never>?
@@ -95,14 +96,27 @@ final class WeatherManager: NSObject, ObservableObject {
     }
 
     deinit {
+        if let permissionObserver {
+            NotificationCenter.default.removeObserver(permissionObserver)
+        }
         refreshTimer?.invalidate()
     }
 
     // MARK: - Lifecycle
 
-    func start() {
+    func start(promptIfNeeded: Bool = true) {
         guard !didStart else { return }
         didStart = true
+
+        permissionObserver = NotificationCenter.default.addObserver(
+            forName: .zydockPermissionsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.updateAuthorization()
+                if self.authorization == .authorized { self.requestLocation() }
+            }
+        }
 
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -110,7 +124,9 @@ final class WeatherManager: NSObject, ObservableObject {
 
         switch authorization {
         case .notDetermined:
-            locationManager.requestWhenInUseAuthorization()
+            if promptIfNeeded {
+                locationManager.requestWhenInUseAuthorization()
+            }
         case .authorized:
             requestLocation()
         case .denied:

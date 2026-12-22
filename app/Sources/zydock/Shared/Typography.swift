@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum Typography {
@@ -44,34 +45,53 @@ enum Layout {
         let flankWidth = max(leftFlank, rightFlank)
         return max(preferredWidth, notchWidth + 2 * flankWidth)
     }
-    /// Distance below the hardware notch over which black fades into the glass panel.
-    static let glassFadeHeight: CGFloat = 56
-    /// UserDefaults key: 0 is a solid panel in the tint color, 0.5 is clear
-    /// glass, and 1 is no panel at all.
-    static let panelTransparencyKey = "panelTransparency"
 }
 
-/// Tint of the glass panel below the notch.
-enum GlassTint: String, CaseIterable, Identifiable {
-    case black, blue, purple, pink, red, orange, yellow, green, teal
+enum NotchBackground: String, CaseIterable, Identifiable {
+    case black, liquidGlass
 
-    static let key = "glassTint"
+    static let key = "notchBackground"
 
-    var id: String { rawValue }
-    var label: String { rawValue.capitalized }
-
-    var color: Color {
-        switch self {
-        case .black: return .black
-        case .blue: return .blue
-        case .purple: return .purple
-        case .pink: return .pink
-        case .red: return .red
-        case .orange: return .orange
-        case .yellow: return .yellow
-        case .green: return .green
-        case .teal: return .teal
+    static var initial: Self {
+        let defaults = UserDefaults.standard
+        let legacyTint = defaults.string(forKey: "glassTint") ?? "black"
+        if legacyTint == "black", let transparency = defaults.object(forKey: "panelTransparency") as? Double,
+           transparency == 0 {
+            return .black
         }
+        return .liquidGlass
+    }
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .black: "Black"
+        case .liquidGlass: "Liquid Glass"
+        }
+    }
+}
+
+enum NotchGlassAppearance {
+    static let tintRGBKey = "notchGlassTintRGB"
+    static let defaultTintRGB = 0x000000
+    static let tintOpacityKey = "notchGlassTintOpacity"
+    static let defaultTintOpacity = 0.14
+    static let notchShadeKey = "notchGlassCameraShade"
+    static let defaultNotchShade = 0.35
+
+    static func tintColor(for rgb: Int) -> Color {
+        Color(.sRGB, red: Double((rgb >> 16) & 0xff) / 255,
+              green: Double((rgb >> 8) & 0xff) / 255,
+              blue: Double(rgb & 0xff) / 255)
+    }
+
+    static func tintRGB(for color: Color) -> Int? {
+        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        let red = Int((rgb.redComponent * 255).rounded())
+        let green = Int((rgb.greenComponent * 255).rounded())
+        let blue = Int((rgb.blueComponent * 255).rounded())
+        return (red << 16) | (green << 8) | blue
     }
 }
 

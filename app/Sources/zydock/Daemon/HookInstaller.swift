@@ -1,5 +1,62 @@
 import Foundation
 
+/// Supported coding agents whose lifecycle hooks zydock can manage.
+enum CodingAgent: String, CaseIterable, Identifiable {
+    case claude
+    case codex
+    case grok
+    case antigravity
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex CLI"
+        case .grok: return "Grok CLI"
+        case .antigravity: return "Antigravity"
+        }
+    }
+
+    var assetName: String {
+        switch self {
+        case .claude: return "agent-claude"
+        case .codex: return "agent-codex"
+        case .grok: return "agent-grok"
+        case .antigravity: return "agent-antigravity"
+        }
+    }
+
+    var configPathDisplay: String {
+        switch self {
+        case .claude: return "~/.claude/settings.json"
+        case .codex: return "~/.codex/hooks.json"
+        case .grok: return "~/.grok/hooks/zydock.json"
+        case .antigravity: return "~/.gemini/config/hooks.json"
+        }
+    }
+}
+
+enum AgentHookStatus: Equatable {
+    case notDetected
+    case detectedNotHooked
+    case connected
+
+    var label: String {
+        switch self {
+        case .notDetected: return "Not Found"
+        case .detectedNotHooked: return "Detected"
+        case .connected: return "Connected"
+        }
+    }
+}
+
+struct AgentHookInfo: Identifiable, Equatable {
+    let agent: CodingAgent
+    let status: AgentHookStatus
+    var id: CodingAgent { agent }
+}
+
 /// Installs lifecycle hooks for Claude Code, Codex CLI, Grok CLI, and Antigravity
 /// pointing at the local in-process hook server. All merges are non-destructive so
 /// existing user hooks are preserved.
@@ -11,6 +68,64 @@ enum HookInstaller {
         installCodex()
         installGrok()
         installAntigravity()
+    }
+
+    static func install(for agent: CodingAgent) {
+        switch agent {
+        case .claude: installClaudeCode()
+        case .codex: installCodex()
+        case .grok: installGrok()
+        case .antigravity: installAntigravity()
+        }
+    }
+
+    static func allStatuses() -> [AgentHookInfo] {
+        CodingAgent.allCases.map { AgentHookInfo(agent: $0, status: status(for: $0)) }
+    }
+
+    static func status(for agent: CodingAgent) -> AgentHookStatus {
+        let fm = FileManager.default
+        switch agent {
+        case .claude:
+            let path = expand("~/.claude/settings.json")
+            guard fm.fileExists(atPath: path) else { return .notDetected }
+            return groupedHooksContainZydock(at: path, events: claudeEvents) ? .connected : .detectedNotHooked
+
+        case .codex:
+            let dir = expand("~/.codex")
+            guard isDirectory(dir) else { return .notDetected }
+            let hooksPath = (dir as NSString).appendingPathComponent("hooks.json")
+            return groupedHooksContainZydock(at: hooksPath, events: codexEvents) ? .connected : .detectedNotHooked
+
+        case .grok:
+            let dir = expand("~/.grok")
+            guard isDirectory(dir) else { return .notDetected }
+            let hooksPath = (dir as NSString).appendingPathComponent("hooks/zydock.json")
+            return groupedHooksContainZydock(at: hooksPath, events: grokEvents) ? .connected : .detectedNotHooked
+
+        case .antigravity:
+            let dir = expand("~/.gemini")
+            guard isDirectory(dir) else { return .notDetected }
+            let hooksPath = (dir as NSString).appendingPathComponent("config/hooks.json")
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: hooksPath)),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  root["zydock"] is [String: Any] else {
+                return .detectedNotHooked
+            }
+            return .connected
+        }
+    }
+
+    private static func groupedHooksContainZydock(at path: String, events: [String]) -> Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let hooks = root["hooks"] as? [String: Any] else {
+            return false
+        }
+        return events.contains { name in
+            guard let entries = hooks[name] as? [[String: Any]] else { return false }
+            return entries.contains { isZydockHookEntry($0) }
+        }
     }
 
     // MARK: - Claude Code (~/.claude/settings.json)

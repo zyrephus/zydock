@@ -34,6 +34,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.notchWindow?.togglePinned()
         }
         HotkeyManager.shared.start()
+
+        if !OnboardingState.hasCompleted {
+            DispatchQueue.main.async {
+                OnboardingWindowController.shared.show()
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

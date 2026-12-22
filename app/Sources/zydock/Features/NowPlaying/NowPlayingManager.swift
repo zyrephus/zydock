@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Combine
 
 /// Receives playback updates from Music.app and Spotify via
@@ -231,15 +232,28 @@ class NowPlayingManager: ObservableObject {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
             if Self.isRunning(bundleID: Source.music.bundleID),
+               Self.hasAutomationPermission(bundleID: Source.music.bundleID),
                let snap = Self.appleScriptSnapshot(source: .music) {
                 DispatchQueue.main.async { self.applySnapshot(snap, source: .music) }
                 return
             }
             if Self.isRunning(bundleID: Source.spotify.bundleID),
+               Self.hasAutomationPermission(bundleID: Source.spotify.bundleID),
                let snap = Self.appleScriptSnapshot(source: .spotify) {
                 DispatchQueue.main.async { self.applySnapshot(snap, source: .spotify) }
             }
         }
+    }
+
+    private static func hasAutomationPermission(bundleID: String) -> Bool {
+        let target = NSAppleEventDescriptor(bundleIdentifier: bundleID)
+        let status = AEDeterminePermissionToAutomateTarget(
+            target.aeDesc,
+            typeWildCard,
+            typeWildCard,
+            false
+        )
+        return status == noErr
     }
 
     private struct Snapshot {
