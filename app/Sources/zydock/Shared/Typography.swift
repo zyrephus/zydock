@@ -101,9 +101,10 @@ private struct PopIn: ViewModifier {
     }
 
     private var animation: Animation {
+        // This damping peaks at 1.02 when springing from 0.5 to 1.0 at rest.
         visible
-            ? timing.animation(.spring(response: 0.36, dampingFraction: 0.56),
-                               delay: 0.05 + Double(order) * timing.contentStagger)
+            ? timing.animation(.spring(response: 0.36, dampingFraction: 0.715646),
+                               delay: 0.06 + Double(order) * timing.contentStagger)
             : timing.animation(.easeIn(duration: 0.12))
     }
 }

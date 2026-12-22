@@ -62,7 +62,7 @@ struct NotchView: View {
     /// finishes closing over them.
     private var earsFade: Animation {
         state.isExpanded
-            ? timing.animation(.easeIn(duration: 0.1))
+            ? timing.animation(.easeIn(duration: 0.06))
             : timing.animation(.easeOut(duration: 0.2), delay: 0.26)
     }
 

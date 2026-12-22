@@ -94,8 +94,7 @@ struct NotchTabBar: View {
                     .accessibilityLabel(tab.title)
             }
         }
-        .opacity(appear ? 1 : 0)
-        .animation(timing.animation(.easeOut(duration: 0.15)), value: appear)
+        .popIn(appear)
     }
 }
 
