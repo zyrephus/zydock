@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Combine
+import QuartzCore
 import SwiftUI
 
 final class NotchWindow {
@@ -8,6 +9,8 @@ final class NotchWindow {
     private var host: NSHostingView<NotchView>?
 
     private var screenFrame: NSRect = .zero
+    private var positionOverride: CGPoint?
+    private var anchor: CGPoint { positionOverride ?? CGPoint(x: screenFrame.midX, y: screenFrame.maxY) }
     private var notchH: CGFloat = 32
     private var notchW: CGFloat = 200
 
@@ -21,6 +24,7 @@ final class NotchWindow {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var screenObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
     private var pendingCollapse: DispatchWorkItem?
     private var pendingFrameShrink: DispatchWorkItem?
     private var cancellables = Set<AnyCancellable>()
@@ -28,8 +32,7 @@ final class NotchWindow {
     private let collapseMargin: CGFloat = 4
     private let collapseDelay: TimeInterval = 0.12
 
-    // Cached hit zones — recomputed only when the screen/notch geometry changes
-    // (i.e. in show()). Read by every mouse-move event, so worth caching.
+    // Cached hit zones for the current screen anchor and tab.
     private var collapsedZone: NSRect = .zero
     private var expandedHoverZone: NSRect = .zero
     /// Area around the closed notch where a file drag opens it.
@@ -42,6 +45,18 @@ final class NotchWindow {
     /// Lowest y the cursor can have while still being inside either zone.
     /// Used as a single-compare early-out to reject events far from the top.
     private var zoneMinY: CGFloat = 0
+
+    #if DEBUG
+    private struct LabSnapshot {
+        let pinned: Bool
+        let expanded: Bool
+        let tab: String
+    }
+
+    private var labSnapshot: LabSnapshot?
+    private var labPlayback: Task<Void, Never>?
+    private var labMove: CADisplayLink?
+    #endif
 
     func show() {
         guard let screen = Self.notchedScreen() else { return }
@@ -82,6 +97,7 @@ final class NotchWindow {
 
         installMouseMonitors()
         installScreenObserver()
+        installSpaceObserver()
 
         state.$peek
             .removeDuplicates()
@@ -95,12 +111,31 @@ final class NotchWindow {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateHoverZones() }
             .store(in: &cancellables)
+
+        #if DEBUG
+        // Lets a script drive the notch for screenshots. The object is a tab
+        // ID, or "toggle" to pin the notch open or release it.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.wilson.zydock.debug"), object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self, let command = note.object as? String else { return }
+            guard self.state.labMode == nil else { return }
+            if command == "toggle" {
+                self.togglePinned()
+            } else {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                    self.state.selectedTabID = command
+                }
+            }
+        }
+        #endif
     }
 
     deinit {
         if let m = globalMonitor { NSEvent.removeMonitor(m) }
         if let m = localMonitor { NSEvent.removeMonitor(m) }
         if let o = screenObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
     }
 
     private func installScreenObserver() {
@@ -112,13 +147,53 @@ final class NotchWindow {
         ) { [weak self] _ in self?.handleScreensChanged() }
     }
 
+    private func installSpaceObserver() {
+        guard spaceObserver == nil else { return }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in self?.handleSpaceChanged() }
+    }
+
+    /// Snap any in-flight collapse (or unpinned expanded state) immediately
+    /// when switching spaces so the oversized panel frame and mid-shrink
+    /// notch shape don't carry over onto the destination desktop.
+    private func handleSpaceChanged() {
+        #if DEBUG
+        if labSnapshot != nil {
+            AnimationLabWindowController.shared.close()
+            return
+        }
+        #endif
+        guard !pinned else { return }
+        guard isExpanded || pendingFrameShrink != nil else { return }
+        cancelPendingCollapse()
+        pendingFrameShrink?.cancel()
+        pendingFrameShrink = nil
+        if isExpanded {
+            isExpanded = false
+            unregisterTabHotkeys()
+            state.acknowledgesCollapse = true
+            state.isExpanded = false
+        }
+        state.snapID &+= 1
+        let target = state.peek != nil ? panelFrame(peekFrame()) : panelFrame(collapsedFrame())
+        panel?.setFrame(target, display: true)
+    }
+
     /// Re-pick the notched screen, refresh cached geometry, and snap the
     /// panel back into the correct spot for its current state. Without this,
     /// AppKit can reposition the borderless panel after a display
     /// connect/disconnect and the cached frames stay correct while the
     /// window drifts visually.
     private func handleScreensChanged() {
-        guard let screen = Self.notchedScreen() else { return }
+        guard let screen = Self.notchedScreen() else {
+            #if DEBUG
+            AnimationLabWindowController.shared.close()
+            #endif
+            return
+        }
         screenFrame = screen.frame
         notchH = max(screen.safeAreaInsets.top, 32)
         notchW = Self.physicalNotchWidth(for: screen)
@@ -129,17 +204,15 @@ final class NotchWindow {
             host.rootView = view
         }
 
+        #if DEBUG
+        if labSnapshot != nil {
+            AnimationLabWindowController.shared.close()
+            return
+        }
+        #endif
         updateHoverZones()
 
-        let target: NSRect
-        if isExpanded {
-            target = expandedPanelFrame()
-        } else if state.peek != nil {
-            target = panelFrame(peekFrame())
-        } else {
-            target = panelFrame(collapsedFrame())
-        }
-        panel?.setFrame(target, display: true)
+        panel?.setFrame(settledPanelFrame(), display: true)
     }
 
     private func installMouseMonitors() {
@@ -161,6 +234,7 @@ final class NotchWindow {
     }
 
     private func handleMouseEvent(_ event: NSEvent) {
+        guard state.labMode != .scripted else { return }
         if event.type == .leftMouseDown {
             dragChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
         } else {
@@ -181,6 +255,9 @@ final class NotchWindow {
 
     private func handleMouseMoved() {
         let loc = NSEvent.mouseLocation
+        if state.labMode == .mouse {
+            setFileDragging(isFileDragActive)
+        }
 
         // Coarse band reject: most mouse events happen far from the notch.
         if loc.y < zoneMinY {
@@ -227,7 +304,7 @@ final class NotchWindow {
         }
         pendingCollapse = item
         DispatchQueue.main.asyncAfter(
-            deadline: .now() + collapseDelay, execute: item
+            deadline: .now() + state.timing.time(collapseDelay), execute: item
         )
     }
 
@@ -237,22 +314,15 @@ final class NotchWindow {
     }
 
     private func collapsedFrame() -> NSRect {
-        let w = notchW + earExtension * 2
-        return NSRect(
-            x: screenFrame.midX - w / 2,
-            y: screenFrame.maxY - notchH,
-            width: w,
-            height: notchH
-        )
+        anchoredFrame(width: notchW + earExtension * 2, height: notchH)
     }
 
     private func expandedFrame(_ size: CGSize) -> NSRect {
-        NSRect(
-            x: screenFrame.midX - size.width / 2,
-            y: screenFrame.maxY - notchH - size.height,
-            width: size.width,
-            height: notchH + size.height
-        )
+        anchoredFrame(width: size.width, height: notchH + size.height)
+    }
+
+    private func anchoredFrame(width: CGFloat, height: CGFloat) -> NSRect {
+        NSRect(x: anchor.x - width / 2, y: anchor.y - height, width: width, height: height)
     }
 
     /// The panel takes the largest tab's rect; the shape animates between
@@ -260,7 +330,7 @@ final class NotchWindow {
     private func expandedPanelFrame() -> NSRect {
         let tray = Layout.trayExpandedSize
         let width = Layout.expandedWidth(for: tray.width, notchWidth: notchW)
-        return expandedFrame(CGSize(width: width, height: tray.height))
+        return alignedPanelFrame(expandedFrame(CGSize(width: width, height: tray.height)))
     }
 
     private func updateHoverZones() {
@@ -272,19 +342,27 @@ final class NotchWindow {
     }
 
     private func peekFrame() -> NSRect {
-        let w = notchW + earExtension * 2
-        return NSRect(
-            x: screenFrame.midX - w / 2,
-            y: screenFrame.maxY - notchH - Layout.peekHeight,
-            width: w,
-            height: notchH + Layout.peekHeight
-        )
+        anchoredFrame(width: notchW + earExtension * 2, height: notchH + Layout.peekHeight)
     }
 
     /// Panel rect for a closed-state shape rect. The transparent side margins
     /// give the skip bump and its spring overshoot room to draw.
     private func panelFrame(_ shape: NSRect) -> NSRect {
-        shape.insetBy(dx: -Layout.skipBumpWidth, dy: 0)
+        alignedPanelFrame(shape.insetBy(dx: -Layout.skipBumpWidth, dy: 0))
+    }
+
+    private func alignedPanelFrame(_ rect: NSRect) -> NSRect {
+        // Round the size independently of the position so the hosted view's
+        // layout is identical when the panel is restored at a different anchor.
+        let width = rect.width.rounded(.up)
+        let height = rect.height.rounded(.up)
+        return NSRect(x: (rect.midX - width / 2).rounded(.down),
+                      y: (rect.maxY - height).rounded(.down), width: width, height: height)
+    }
+
+    private func settledPanelFrame() -> NSRect {
+        if isExpanded { return expandedPanelFrame() }
+        return panelFrame(state.peek == nil ? collapsedFrame() : peekFrame())
     }
 
     /// Grow the window for the peek sliver (instant — the extra area is
@@ -305,10 +383,11 @@ final class NotchWindow {
     // extra area is transparent, so nothing changes visually) and SwiftUI
     // animates the notch shape inside it. On collapse, the frame shrinks back
     // only after the shape animation has finished.
-    private func expand() {
+    private func expand(tab requestedTab: String? = nil) {
         guard !isExpanded else { return }
+        cancelPendingCollapse()
         isExpanded = true
-        if let tab = DefaultTab.resolved() {
+        if let tab = requestedTab ?? DefaultTab.resolved() {
             state.selectedTabID = tab
         }
         pendingFrameShrink?.cancel()
@@ -316,13 +395,14 @@ final class NotchWindow {
         panel?.setFrame(expandedPanelFrame(), display: true)
         state.peek = nil
         state.isExpanded = true
-        registerTabHotkeys()
+        if state.labMode == nil { registerTabHotkeys() }
     }
 
     private func collapse() {
         guard isExpanded else { return }
         if pinned { return }
         isExpanded = false
+        state.acknowledgesCollapse = state.labMode == nil
         state.isExpanded = false
         unregisterTabHotkeys()
         scheduleFrameShrink()
@@ -338,7 +418,8 @@ final class NotchWindow {
             self.panel?.setFrame(self.panelFrame(self.collapsedFrame()), display: true)
         }
         pendingFrameShrink = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
+        let settleTime = state.labMode == nil ? 0.5 : max(0.65, state.timing.closeResponse * 2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + state.timing.time(settleTime), execute: item)
     }
 
     // MARK: - Tab cycling hotkeys (only registered while expanded)
@@ -373,12 +454,17 @@ final class NotchWindow {
         let next = forward
             ? (idx + 1) % ids.count
             : (idx - 1 + ids.count) % ids.count
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-            state.selectedTabID = ids[next]
+        selectTab(ids[next])
+    }
+
+    private func selectTab(_ id: String) {
+        withAnimation(state.timing.animation(.spring(response: 0.32, dampingFraction: 0.78))) {
+            state.selectedTabID = id
         }
     }
 
     func togglePinned() {
+        guard state.labMode == nil else { return }
         pinned.toggle()
         if pinned {
             if !isExpanded { expand() }
@@ -414,3 +500,208 @@ final class NotchWindow {
         return 200
     }
 }
+
+#if DEBUG
+extension NotchWindow {
+    func beginAnimationLab() -> AnimationLabPlacement? {
+        guard panel != nil, labSnapshot == nil else { return nil }
+        labSnapshot = LabSnapshot(pinned: pinned, expanded: isExpanded, tab: state.selectedTabID)
+        unregisterTabHotkeys()
+        resetAnimationLab(at: .topCenter, timing: NotchTiming(), useMouse: false)
+        return animationLabPlacement
+    }
+
+    func endAnimationLab() {
+        guard let snapshot = labSnapshot else { return }
+        labSnapshot = nil
+        cancelLabPlayback()
+        pinned = snapshot.pinned
+        positionOverride = nil
+        let tabs = ModuleRegistry.shared.tabs
+        let tab = tabs.contains(where: { $0.id == snapshot.tab }) ? snapshot.tab : "home"
+        snapLabDock(expanded: snapshot.expanded, tab: tab, timing: NotchTiming(), mode: nil)
+        if isExpanded { registerTabHotkeys() }
+    }
+
+    func resetAnimationLab(at start: AnimationLabPosition, timing: NotchTiming, useMouse: Bool) {
+        guard labSnapshot != nil else { return }
+        cancelLabPlayback()
+        pinned = false
+        positionOverride = screenAnchor(for: start)
+        snapLabDock(expanded: false, tab: "home", timing: timing, mode: useMouse ? .mouse : .scripted)
+        if useMouse { dragChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount }
+    }
+
+    func replayAnimationLab(_ preset: AnimationLabPreset, start: AnimationLabPosition,
+                            end: AnimationLabPosition, timing: NotchTiming) {
+        guard labSnapshot != nil, preset.unavailableReason(registry: .shared) == nil else { return }
+        resetAnimationLab(at: start, timing: timing, useMouse: false)
+        labPlayback = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                // Give the hosting view a frame to present the snapped starting pose.
+                try await Task.sleep(for: .milliseconds(50))
+                try await self.runLabPreset(preset, start: start, end: end, timing: timing)
+                self.labPlayback = nil
+            } catch is CancellationError {
+                // The new playback or the window close owns the dock now.
+            } catch {
+                assertionFailure("Unexpected animation playback error: \(error)")
+            }
+        }
+    }
+
+    private var animationLabPlacement: AnimationLabPlacement {
+        let largest = expandedPanelFrame().size
+        let collapsed = panelFrame(collapsedFrame()).size
+        return AnimationLabPlacement(display: screenFrame.size,
+                                     panel: CGSize(width: max(largest.width, collapsed.width),
+                                                   height: max(largest.height, notchH + Layout.peekHeight)))
+    }
+
+    private func screenAnchor(for position: AnimationLabPosition) -> CGPoint {
+        let point = animationLabPlacement.clamp(position)
+        return CGPoint(x: screenFrame.minX + point.x * screenFrame.width,
+                       y: screenFrame.maxY - point.y * screenFrame.height)
+    }
+
+    private func cancelLabPlayback() {
+        labPlayback?.cancel()
+        labPlayback = nil
+        labMove?.invalidate()
+        labMove = nil
+    }
+
+    private func snapLabDock(expanded: Bool, tab: String, timing: NotchTiming, mode: NotchState.LabMode?) {
+        cancelPendingCollapse()
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            isExpanded = expanded
+            state.labMode = mode
+            state.timing = timing
+            state.acknowledgesCollapse = false
+            state.clearTransientAnimations()
+            state.isFileDragging = false
+            state.isTrayDropTargeted = false
+            state.isMirrorOpen = false
+            state.selectedTabID = tab
+            state.isExpanded = expanded
+            state.snapID &+= 1
+        }
+        pendingFrameShrink?.cancel()
+        pendingFrameShrink = nil
+        panel?.setFrame(settledPanelFrame(), display: true)
+        updateHoverZones()
+    }
+
+    @MainActor
+    private func runLabPreset(_ preset: AnimationLabPreset, start: AnimationLabPosition,
+                              end: AnimationLabPosition, timing: NotchTiming) async throws {
+        let openSettle = max(0.9, timing.openResponse * 2, timing.contentStagger * 6 + 0.5)
+        switch preset {
+        case .openClose:
+            expand(tab: "home")
+            try await waitInLab(openSettle)
+            collapse()
+        case .switchTabs:
+            expand(tab: "home")
+            try await waitInLab(openSettle)
+            let tabs = ModuleRegistry.shared.tabs
+            let destination = tabs.first(where: { $0.id == "tray" }) ?? tabs.last
+            if let destination, destination.id != "home" {
+                selectTab(destination.id)
+                try await waitInLab(0.8)
+                selectTab("home")
+            }
+        case .musicPeek:
+            state.playSkipBump()
+            state.showPeek(.nowPlaying, duration: 3)
+        case .claudePeek:
+            let session = SessionInfo(id: "animation-lab", agent: .claude, state: .waitingPermission,
+                                      tool: nil, cwd: "/Animation Lab", since: Date(), order: 0)
+            state.showPeek(.agent(session), duration: 2)
+        case .trayDrag:
+            state.isFileDragging = true
+            expand(tab: "tray")
+            try await waitInLab(0.2)
+            state.isTrayDropTargeted = true
+            try await waitInLab(0.8)
+            state.isFileDragging = false
+            state.isTrayDropTargeted = false
+            try await waitInLab(collapseDelay)
+            collapse()
+        case .move:
+            animateLabMove(to: end)
+        case .moveAndOpen:
+            expand(tab: "home")
+            animateLabMove(to: end)
+        case .reverseMove:
+            let size = panel?.frame.size
+            animateLabMove(to: end, size: size)
+            try await waitInLab(timing.moveDuration / 2)
+            animateLabMove(to: start, size: size)
+        case .reopen:
+            expand(tab: "home")
+            try await waitInLab(openSettle)
+            collapse()
+            try await waitInLab(timing.closeResponse / 2)
+            expand(tab: "home")
+        }
+    }
+
+    private func waitInLab(_ seconds: TimeInterval) async throws {
+        try await Task.sleep(for: .seconds(state.timing.time(seconds)))
+        try Task.checkCancellation()
+    }
+
+    private func animateLabMove(to position: AnimationLabPosition, size: CGSize? = nil) {
+        labMove?.invalidate()
+        let start = anchor
+        let end = screenAnchor(for: position)
+        guard start != end, let panel, let screen = panel.screen ?? Self.notchedScreen() else {
+            labMove = nil
+            return
+        }
+        let panelSize = size ?? panel.frame.size
+        let startTime = CACurrentMediaTime()
+        let duration = state.timing.time(state.timing.moveDuration)
+        let callback = LabFrameCallback { [weak self] link in
+            guard let self, let panel = self.panel else {
+                link.invalidate()
+                return
+            }
+            let progress = min(1, max(0, (link.targetTimestamp - startTime) / duration))
+            let eased = progress * progress * (3 - 2 * progress)
+            let point = CGPoint(x: start.x + (end.x - start.x) * eased,
+                                y: start.y + (end.y - start.y) * eased)
+            // Preserve the starting size explicitly so window rounding never accumulates.
+            let origin = CGPoint(x: (point.x - panelSize.width / 2).rounded(.down),
+                                 y: (point.y - panelSize.height).rounded(.down))
+            panel.setFrame(CGRect(origin: origin, size: panelSize), display: false)
+            self.positionOverride = CGPoint(x: panel.frame.midX, y: panel.frame.maxY)
+            self.updateHoverZones()
+            if progress == 1 {
+                link.invalidate()
+                self.labMove = nil
+            }
+        }
+        // The timeline follows the display even when another window covers the dock.
+        let link = screen.displayLink(target: callback, selector: #selector(LabFrameCallback.update(_:)))
+        labMove = link
+        link.add(to: .main, forMode: .common)
+    }
+}
+
+private final class LabFrameCallback: NSObject {
+    private let tick: (CADisplayLink) -> Void
+
+    init(tick: @escaping (CADisplayLink) -> Void) {
+        self.tick = tick
+    }
+
+    @objc func update(_ link: CADisplayLink) {
+        tick(link)
+    }
+}
+#endif

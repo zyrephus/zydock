@@ -8,6 +8,7 @@ struct TrayView: View {
     @State private var copiedItemID: UUID?
     @State private var hoveredItemID: UUID?
     @State private var section: TraySection = .files
+    @Environment(\.notchTiming) private var timing
 
     private enum TraySection: String, CaseIterable {
         case files = "Tray"
@@ -34,7 +35,7 @@ struct TrayView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
             }
-            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: section)
+            .animation(timing.animation(.spring(response: 0.3, dampingFraction: 0.85)), value: section)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, Layout.horizontalPadding)
@@ -90,7 +91,7 @@ struct TrayView: View {
                     Color.white.opacity(isDropTargeted ? 0.35 : 0),
                     style: StrokeStyle(lineWidth: 1, dash: [4, 3])
                 )
-                .animation(.easeInOut(duration: 0.12), value: isDropTargeted)
+                .animation(timing.animation(.easeInOut(duration: 0.12)), value: isDropTargeted)
         )
     }
 

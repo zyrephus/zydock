@@ -26,6 +26,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         notchWindow = NotchWindow()
         notchWindow?.show()
+        #if DEBUG
+        AnimationLabWindowController.shared.notch = notchWindow
+        #endif
 
         HotkeyManager.shared.onTrigger = { [weak self] in
             self?.notchWindow?.togglePinned()

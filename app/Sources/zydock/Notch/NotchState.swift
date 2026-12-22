@@ -16,6 +16,60 @@ final class NotchState: ObservableObject {
     @Published var isFileDragging = false
     /// On-demand Quick Mirror overlay; always resets to false on collapse.
     @Published var isMirrorOpen = false
+    /// Bumped to cancel in-flight collapse animations and snap directly to
+    /// the settled state (e.g. when switching spaces mid-shrink).
+    @Published var snapID: Int = 0
+    @Published var timing = NotchTiming()
+    @Published var skipBump: CGFloat = 0
+
+    enum LabMode {
+        case scripted, mouse
+    }
+
+    @Published var labMode: LabMode?
+    var acknowledgesCollapse = true
+
+    private var bumpReturn: DispatchWorkItem?
+    private var peekDismissal: DispatchWorkItem?
+
+    func playSkipBump() {
+        bumpReturn?.cancel()
+        withAnimation(timing.animation(.spring(response: 0.18, dampingFraction: 0.6))) {
+            skipBump = Layout.skipBumpWidth
+        }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            withAnimation(self.timing.animation(.spring(response: 0.3, dampingFraction: 0.55))) {
+                self.skipBump = 0
+            }
+            self.bumpReturn = nil
+        }
+        bumpReturn = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + timing.time(0.15), execute: item)
+    }
+
+    func showPeek(_ kind: PeekKind, duration: TimeInterval?) {
+        peekDismissal?.cancel()
+        peekDismissal = nil
+        peek = kind
+        guard let duration else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.peek == kind else { return }
+            self.peek = nil
+            self.peekDismissal = nil
+        }
+        peekDismissal = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + timing.time(duration), execute: item)
+    }
+
+    func clearTransientAnimations() {
+        bumpReturn?.cancel()
+        bumpReturn = nil
+        peekDismissal?.cancel()
+        peekDismissal = nil
+        skipBump = 0
+        peek = nil
+    }
 
     func expandedSize(notchWidth: CGFloat) -> CGSize {
         let preferred = selectedTabID == "tray" && ModuleRegistry.shared.isEnabled("tray")

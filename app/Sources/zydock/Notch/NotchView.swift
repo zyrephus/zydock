@@ -31,18 +31,16 @@ struct NotchView: View {
     private var ccEnabled: Bool { registry.isEnabled("claudeCode") }
     private var trayEnabled: Bool { registry.isEnabled("tray") }
 
-    @State private var peekDismiss: DispatchWorkItem?
     /// Suppresses peeks briefly after launch so seeding the now-playing
     /// state doesn't fire a phantom track-change peek.
     @State private var peeksEnabledAfter = Date.distantFuture
-
-    @State private var skipBump: CGFloat = 0
 
     @AppStorage(Layout.panelTransparencyKey) private var panelTransparency = 0.3
     @AppStorage(GlassTint.key) private var glassTint = GlassTint.black.rawValue
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private var collapsedWidth: CGFloat { notchWidth + earWidth * 2 + skipBump }
+    private var timing: NotchTiming { state.timing }
+    private var collapsedWidth: CGFloat { notchWidth + earWidth * 2 + state.skipBump }
     private var isPeeking: Bool { state.peek != nil && !state.isExpanded }
     private var shapeWidth: CGFloat { state.isExpanded ? expandedWidth : collapsedWidth }
     private var shapeHeight: CGFloat {
@@ -55,8 +53,8 @@ struct NotchView: View {
     /// individual components spring in (see popIn).
     private var shapeAnimation: Animation {
         state.isExpanded
-            ? .spring(response: 0.36, dampingFraction: 0.84)
-            : .spring(response: 0.42, dampingFraction: 0.92)
+            ? timing.animation(.spring(response: timing.openResponse, dampingFraction: 0.84))
+            : timing.animation(.spring(response: timing.closeResponse, dampingFraction: 0.92))
     }
 
     /// Inverse of the content fades — ears vanish immediately on expand and
@@ -64,8 +62,8 @@ struct NotchView: View {
     /// finishes closing over them.
     private var earsFade: Animation {
         state.isExpanded
-            ? .easeIn(duration: 0.1)
-            : .easeOut(duration: 0.2).delay(0.26)
+            ? timing.animation(.easeIn(duration: 0.1))
+            : timing.animation(.easeOut(duration: 0.2), delay: 0.26)
     }
 
     var body: some View {
@@ -127,7 +125,8 @@ struct NotchView: View {
                 if state.isFileDragging && trayEnabled {
                     Color.clear
                         .contentShape(Rectangle())
-                        .onDrop(of: [.fileURL, .image], isTargeted: $state.isTrayDropTargeted) { providers in
+                        .onDrop(of: [.fileURL, .image], isTargeted: trayTarget) { providers in
+                            guard state.labMode == nil else { return false }
                             guard let tray = trayController.trayManager else { return false }
                             return tray.ingestDrop(providers)
                         }
@@ -141,11 +140,14 @@ struct NotchView: View {
                 if !dragging { state.isTrayDropTargeted = false }
             }
             .animation(shapeAnimation, value: state.isExpanded)
-            .animation(.spring(response: 0.38, dampingFraction: 0.78), value: isPeeking)
+            .animation(timing.animation(.spring(response: 0.38, dampingFraction: 0.78)), value: isPeeking)
+            .id(state.snapID)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(state.labMode != .scripted)
             // The notch is dark in both system appearances, so glass and
             // semantic colors resolve for dark.
             .environment(\.colorScheme, .dark)
+            .environment(\.notchTiming, timing)
             .onChange(of: nowPlaying.title) { newTitle in
                 guard !newTitle.isEmpty, nowPlaying.isPlaying else { return }
                 playSkipBump()
@@ -157,7 +159,9 @@ struct NotchView: View {
             .onReceive(ccController.sessionChanges) { handleSessionChange($0) }
             .onChange(of: state.isExpanded) { expanded in
                 if !expanded {
-                    ccController.sessionState?.acknowledgeDone()
+                    if state.acknowledgesCollapse {
+                        ccController.sessionState?.acknowledgeDone()
+                    }
                     state.isMirrorOpen = false
                 }
             }
@@ -180,6 +184,15 @@ struct NotchView: View {
                     state.selectedTabID = "home"
                 }
             }
+    }
+
+    private var trayTarget: Binding<Bool> {
+        Binding(
+            get: { state.isTrayDropTargeted },
+            set: { targeted in
+                if state.labMode != .scripted { state.isTrayDropTargeted = targeted }
+            }
+        )
     }
 
     // MARK: - Background
@@ -221,22 +234,15 @@ struct NotchView: View {
 
     private var peekFade: Animation {
         isPeeking
-            ? .easeOut(duration: 0.18).delay(0.1)
-            : .easeIn(duration: 0.1)
+            ? timing.animation(.easeOut(duration: 0.18), delay: 0.1)
+            : timing.animation(.easeIn(duration: 0.1))
     }
 
     /// Track change or play/pause in closed form: the notch springs wider
     /// and settles while the title peek drops, if requested.
     private func playSkipBump(thenPeek: Bool = true) {
-        guard !state.isExpanded, Date() >= peeksEnabledAfter else { return }
-        withAnimation(.spring(response: 0.18, dampingFraction: 0.6)) {
-            skipBump = Layout.skipBumpWidth
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) {
-                skipBump = 0
-            }
-        }
+        guard state.labMode == nil, !state.isExpanded, Date() >= peeksEnabledAfter else { return }
+        state.playSkipBump()
         if thenPeek, !isAskingPeek { showPeek(.nowPlaying) }
     }
 
@@ -248,6 +254,7 @@ struct NotchView: View {
 
     /// The notch peeks by itself when a session needs input or finishes.
     private func handleSessionChange(_ session: SessionInfo) {
+        guard state.labMode == nil else { return }
         switch session.state {
         case .waitingPermission:
             showPeek(.agent(session), duration: nil)
@@ -261,15 +268,7 @@ struct NotchView: View {
     /// `duration` nil keeps the peek until something replaces or clears it.
     private func showPeek(_ kind: PeekKind, duration: TimeInterval? = 3.0) {
         guard !state.isExpanded, Date() >= peeksEnabledAfter else { return }
-        state.peek = kind
-        peekDismiss?.cancel()
-        guard let duration else { return }
-        let item = DispatchWorkItem { [state] in
-            if state.peek == kind { state.peek = nil }
-        }
-        peekDismiss = item
-        // The default is long enough for the marquee's delayed scroll to finish.
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
+        state.showPeek(kind, duration: duration)
     }
 
     @ViewBuilder
@@ -287,7 +286,8 @@ struct NotchView: View {
     }
 
     private var nowPlayingPeekText: String {
-        nowPlaying.artist.isEmpty
+        if state.labMode != nil { return "Midnight City — M83" }
+        return nowPlaying.artist.isEmpty
             ? nowPlaying.title
             : "\(nowPlaying.title) — \(nowPlaying.artist)"
     }
@@ -376,6 +376,7 @@ struct NotchView: View {
 /// padding as the leading icon padding, dissolving the fade as it arrives.
 private struct PeekNowPlaying: View {
     let text: String
+    @Environment(\.notchTiming) private var timing
 
     @State private var textWidth: CGFloat = 0
     @State private var iconWidth: CGFloat = 0
@@ -449,7 +450,7 @@ private struct PeekNowPlaying: View {
         // Hold so the start is readable, then scroll exactly the overflow so the
         // end lands at matching trailing padding, dissolving the fade as it goes.
         // Budgeted to finish within the 3s peek: 0.5s hold + 2.0s scroll.
-        withAnimation(.easeInOut(duration: 2.0).delay(0.5)) {
+        withAnimation(timing.animation(.easeInOut(duration: 2.0), delay: 0.5)) {
             offset = -overflow
             fadeOpacity = 0
         }

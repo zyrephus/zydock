@@ -90,6 +90,7 @@ extension View {
 private struct PopIn: ViewModifier {
     let visible: Bool
     let order: Int
+    @Environment(\.notchTiming) private var timing
 
     func body(content: Content) -> some View {
         content
@@ -101,8 +102,8 @@ private struct PopIn: ViewModifier {
 
     private var animation: Animation {
         visible
-            ? .spring(response: 0.36, dampingFraction: 0.56)
-                .delay(0.05 + Double(order) * 0.045)
-            : .easeIn(duration: 0.12)
+            ? timing.animation(.spring(response: 0.36, dampingFraction: 0.56),
+                               delay: 0.05 + Double(order) * timing.contentStagger)
+            : timing.animation(.easeIn(duration: 0.12))
     }
 }

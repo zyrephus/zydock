@@ -10,6 +10,7 @@ struct TabContentView: View {
     var sessionState: SessionState?
     var trayManager: TrayManager?
     var isTrayDropTargeted: Bool
+    @Environment(\.notchTiming) private var timing
 
     var body: some View {
         ZStack {
@@ -49,8 +50,8 @@ struct TabContentView: View {
                 }
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: selectedTabID)
-        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isMirrorOpen)
+        .animation(timing.animation(.spring(response: 0.34, dampingFraction: 0.82)), value: selectedTabID)
+        .animation(timing.animation(.spring(response: 0.32, dampingFraction: 0.82)), value: isMirrorOpen)
     }
 
     private var transition: AnyTransition {

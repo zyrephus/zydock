@@ -15,6 +15,13 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            #if DEBUG
+            Section {
+                Button("Open Animation Lab") {
+                    AnimationLabWindowController.shared.show()
+                }
+            }
+            #endif
             Section("Keyboard Shortcut") {
                 HStack {
                     Text("Toggle notch:")

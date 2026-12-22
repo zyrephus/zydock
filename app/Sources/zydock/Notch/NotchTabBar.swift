@@ -10,6 +10,7 @@ struct GlassTabSwitcher<Option: Hashable, Label: View>: View {
     @Namespace private var indicator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.notchTiming) private var timing
 
     var body: some View {
         Group {
@@ -32,7 +33,7 @@ struct GlassTabSwitcher<Option: Hashable, Label: View>: View {
                     }
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78), value: selection)
+        .animation(reduceMotion ? nil : timing.animation(.spring(response: 0.32, dampingFraction: 0.78)), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
@@ -71,13 +72,14 @@ struct NotchTabBar: View {
     @Binding var selected: String
     var appear: Bool = true
     @ObservedObject var registry: ModuleRegistry = .shared
+    @Environment(\.notchTiming) private var timing
 
     /// The panel changes size with the tab, so the change runs in a spring.
     private var animatedSelection: Binding<String> {
         Binding(
             get: { selected },
             set: { id in
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { selected = id }
+                withAnimation(timing.animation(.spring(response: 0.32, dampingFraction: 0.78))) { selected = id }
             }
         )
     }
@@ -93,7 +95,7 @@ struct NotchTabBar: View {
             }
         }
         .opacity(appear ? 1 : 0)
-        .animation(.easeOut(duration: 0.15), value: appear)
+        .animation(timing.animation(.easeOut(duration: 0.15)), value: appear)
     }
 }
 
