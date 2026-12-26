@@ -4,11 +4,6 @@ app/DerivedData/
 *.xcodeproj/xcuserdata/
 *.xcodeproj/project.xcworkspace/xcuserdata/
 
-# Go
-daemon/zydockd
-*.o
-*.a
-
 # macOS
 .DS_Store
 .AppleDouble
@@ -21,6 +16,8 @@ daemon/zydockd
 
 Notes
 
-# Build artifacts (uploaded to GitHub Releases, not committed)
+# Build artifacts
+*.o
+*.a
 dist/
 .gstack/
