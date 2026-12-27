@@ -7,15 +7,19 @@ final class SettingsWindowController {
 
     private var window: NSWindow?
 
-    func show() {
+    func show(pane: SettingsPane? = nil) {
         NSApp.activate(ignoringOtherApps: true)
 
         if let window = window {
+            if let pane {
+                window.contentViewController = NSHostingController(rootView: SettingsView(pane: pane))
+                window.setContentSize(NSSize(width: 740, height: 520))
+            }
             window.makeKeyAndOrderFront(nil)
             return
         }
 
-        let host = SettingsView.makeHostingController()
+        let host = NSHostingController(rootView: SettingsView(pane: pane ?? .general))
         let window = NSWindow(contentViewController: host)
         window.title = "zydock Settings"
         window.titleVisibility = .hidden

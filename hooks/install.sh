@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Standalone hook installer for Claude Code, Codex CLI, Grok CLI, and Antigravity.
-# zydock.app also installs these automatically on launch via HookInstaller.swift.
+# zydock.app installs hooks only when a user connects an agent.
 
 DAEMON_BASE="http://localhost:6767/events"
 

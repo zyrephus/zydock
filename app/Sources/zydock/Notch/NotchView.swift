@@ -321,7 +321,12 @@ struct NotchView: View {
     }
 
     private func syncModuleRuntimes() {
-        if ccEnabled { ccController.activate() } else { ccController.deactivate() }
+        if ccEnabled {
+            ccController.activate()
+        } else {
+            ccController.deactivate()
+            if case .agent = state.peek { state.peek = nil }
+        }
         if trayEnabled { trayController.activate() } else { trayController.deactivate() }
     }
 
