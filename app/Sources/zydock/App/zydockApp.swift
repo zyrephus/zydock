@@ -13,6 +13,7 @@ struct zydockApp: App {
     }
 }
 
+@MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     var notchWindow: NotchWindow?
 
@@ -21,7 +22,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // exist. The only hotkey is the user-configurable toggle.
         NSApp.mainMenu = NSMenu()
 
-        HookInstaller.installIfNeeded()
+        AgentIntegrations.shared.prepareForLaunch()
+        HookServer.shared.setTrackingEnabled(ModuleRegistry.shared.isEnabled(ClaudeCodeModule().id))
         HookServer.shared.start()
 
         notchWindow = NotchWindow()
@@ -39,6 +41,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 OnboardingWindowController.shared.show()
             }
+        } else if AgentIntegrations.shared.consumeUpgradeNotice() {
+            DispatchQueue.main.async {
+                Self.showAgentUpgradeNotice()
+            }
+        }
+    }
+
+    private static func showAgentUpgradeNotice() {
+        let alert = NSAlert()
+        alert.messageText = "Choose which coding agents to connect"
+        alert.informativeText = "Zydock removed its older automatic connections where possible. You can reconnect agents or retry cleanup in Integrations."
+        alert.addButton(withTitle: "Open Integrations")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            SettingsWindowController.shared.show(pane: .integrations)
         }
     }
 

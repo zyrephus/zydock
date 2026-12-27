@@ -5,7 +5,7 @@ DIST_DIR      := dist
 RELEASE_APP   := $(BUILD_DIR)/Build/Products/Release/$(APP_NAME).app
 DMG_PATH      := $(DIST_DIR)/$(APP_NAME).dmg
 
-.PHONY: build run install clean dist
+.PHONY: build run install test-agents clean dist
 
 build:
 	cd app && xcodegen generate
@@ -20,8 +20,18 @@ run: build
 
 install: build
 	cp -R "$(APP_PATH)" /Applications/
-	bash hooks/install.sh
 	@echo "Installed to /Applications/$(APP_NAME).app"
+
+test-agents:
+	@set -e; test_dir=$$(mktemp -d); trap 'test ! -f "$$test_dir/checks" || unlink "$$test_dir/checks"; rmdir "$$test_dir"' EXIT; \
+		swiftc -o "$$test_dir/checks" app/Tests/AgentIntegrationChecks.swift \
+			app/Sources/zydock/Daemon/AgentIntegrations.swift \
+			app/Sources/zydock/Daemon/AntigravityApprovalMonitor.swift \
+			app/Sources/zydock/Daemon/HookInstaller.swift \
+			app/Sources/zydock/Daemon/HookServer.swift \
+			app/Sources/zydock/Daemon/SessionState.swift \
+			app/Sources/zydock/Onboarding/OnboardingState.swift; \
+		"$$test_dir/checks"
 
 clean:
 	rm -rf $(BUILD_DIR) $(DIST_DIR)

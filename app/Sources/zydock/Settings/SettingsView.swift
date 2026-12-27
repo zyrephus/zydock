@@ -34,11 +34,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
 @MainActor
 struct SettingsView: View {
-    @State private var selectedPane: SettingsPane = .general
+    @State private var selectedPane: SettingsPane
     @ObservedObject private var updater: UpdateManager = .shared
 
-    static func makeHostingController() -> NSHostingController<SettingsView> {
-        NSHostingController(rootView: SettingsView())
+    init(pane: SettingsPane = .general) {
+        _selectedPane = State(initialValue: pane)
     }
 
     var body: some View {
@@ -569,7 +569,8 @@ private struct ModulesSettingsPane: View {
 
 @MainActor
 private struct IntegrationsSettingsPane: View {
-    @State private var agentStatuses: [AgentHookInfo] = []
+    @State private var confirmsRemoval = false
+    @ObservedObject private var integrations = AgentIntegrations.shared
     @ObservedObject private var permissions: PermissionsManager = .shared
 
     var body: some View {
@@ -579,7 +580,7 @@ private struct IntegrationsSettingsPane: View {
                     SettingsSectionHeader(title: "Coding Agents")
                     Spacer()
                     Button("Refresh") {
-                        agentStatuses = HookInstaller.allStatuses()
+                        integrations.refresh()
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5, weight: .medium))
@@ -588,10 +589,18 @@ private struct IntegrationsSettingsPane: View {
                 }
 
                 SettingsCard {
-                    ForEach(Array(agentStatuses.enumerated()), id: \.element.id) { index, info in
+                    ForEach(Array(integrations.statuses.enumerated()), id: \.element.id) { index, info in
                         if index > 0 { SettingsDivider() }
                         agentRow(info)
                     }
+                }
+
+                if integrations.canRemoveHooks {
+                    Button("Remove All Agent Hooks", role: .destructive) {
+                        confirmsRemoval = true
+                    }
+                    .buttonStyle(ZydockActionButtonStyle())
+                    .padding(.top, 10)
                 }
             }
 
@@ -647,7 +656,14 @@ private struct IntegrationsSettingsPane: View {
         }
         .onAppear {
             permissions.refreshAll()
-            agentStatuses = HookInstaller.allStatuses()
+            integrations.refresh()
+        }
+        .confirmationDialog("Remove all zydock agent hooks?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button("Remove All Agent Hooks", role: .destructive) {
+                integrations.disconnectAll()
+            }
+        } message: {
+            Text("This disconnects agents and removes zydock’s hooks from their configuration files.")
         }
     }
 
@@ -672,7 +688,14 @@ private struct IntegrationsSettingsPane: View {
                 Text(info.agent.configPathDisplay)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(ZydockChrome.tertiaryText)
+                if let error = info.error {
+                    Text(error)
+                        .font(.system(size: 11))
+                        .foregroundStyle(ZydockChrome.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Spacer(minLength: 8)
 
@@ -681,16 +704,16 @@ private struct IntegrationsSettingsPane: View {
                 tone: info.status == .connected ? .positive : (info.status == .detectedNotHooked ? .warning : .neutral)
             )
 
-            if info.status == .detectedNotHooked {
-                Button("Connect") {
-                    HookInstaller.install(for: info.agent)
-                    agentStatuses = HookInstaller.allStatuses()
+            if [.detectedNotHooked, .unapproved, .needsRepair, .connected].contains(info.status) {
+                Button(info.status == .connected || info.status == .needsRepair ? "Repair" : "Connect") {
+                    integrations.connect([info.agent])
                 }
-                .buttonStyle(ZydockActionButtonStyle(prominent: true))
-            } else if info.status == .connected {
-                Button("Reinstall") {
-                    HookInstaller.install(for: info.agent)
-                    agentStatuses = HookInstaller.allStatuses()
+                .buttonStyle(ZydockActionButtonStyle(prominent: info.status != .connected))
+            }
+
+            if [.connected, .needsRepair, .unapproved, .cleanupNeeded].contains(info.status) {
+                Button(info.status == .cleanupNeeded ? "Retry Cleanup" : "Disconnect") {
+                    integrations.disconnect(info.agent)
                 }
                 .buttonStyle(ZydockActionButtonStyle())
             }

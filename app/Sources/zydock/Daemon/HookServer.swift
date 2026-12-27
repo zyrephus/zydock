@@ -1,6 +1,5 @@
 import Foundation
 import Network
-import SQLite3
 
 /// In-process HTTP/1.1 hook server listening on port 6767 using Network.framework.
 /// Replaces the standalone Go daemon (`zydockd`) for receiving lifecycle hook events
@@ -8,19 +7,20 @@ import SQLite3
 final class HookServer {
     static let shared = HookServer()
 
-    private let port: NWEndpoint.Port = 6767
+    private let port: NWEndpoint.Port
     private let queue = DispatchQueue(label: "com.wilson.zydock.hookserver")
     private let idleTTL: TimeInterval = 30 * 60
     private let activeTTL: TimeInterval = 2 * 60 * 60
     private let reaperInterval: TimeInterval = 60
     private let maxRequestBytes = 4 * 1024 * 1024
-    private let antigravityConversations = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)
+    private let antigravityConversations: URL
 
     private var listener: NWListener?
     private var reaperTimer: DispatchSourceTimer?
-    private var antigravityTimer: DispatchSourceTimer?
+    private var approvalMonitors: [String: AntigravityApprovalMonitor] = [:]
     private var shouldRun = false
+    private var trackingEnabled = false
+    private var allowedAgents: Set<CodingAgent> = []
 
     private var sessions: [String: SessionRecord] = [:]
     private var claimedBy: [String: String] = [:] // raw session_id -> non-claude agent (prevents Grok compat dupes)
@@ -43,7 +43,37 @@ final class HookServer {
         set { queue.sync { _onListeningChange = newValue } }
     }
 
-    private init() {}
+    init(port: NWEndpoint.Port = 6767, conversations: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)) {
+        self.port = port
+        self.antigravityConversations = conversations
+    }
+
+    var listeningPort: UInt16? {
+        queue.sync { _isListening ? listener?.port?.rawValue : nil }
+    }
+
+    func setTrackingEnabled(_ enabled: Bool) {
+        queue.sync {
+            guard trackingEnabled != enabled else { return }
+            trackingEnabled = enabled
+            updateReaper()
+            if !enabled { clearSessions() }
+        }
+    }
+
+    func setAllowedAgents(_ agents: Set<CodingAgent>) {
+        queue.sync {
+            guard allowedAgents != agents else { return }
+            let removed = allowedAgents.subtracting(agents)
+            allowedAgents = agents
+            for id in sessions.keys.filter({ id in removed.contains { id.hasPrefix($0.rawValue + ":") } }) {
+                removeSession(id)
+            }
+            if removed.contains(.grok) { claimedBy.removeAll() }
+            updateReaper()
+        }
+    }
 
     // MARK: - Lifecycle
 
@@ -52,8 +82,7 @@ final class HookServer {
             guard let self, !self.shouldRun else { return }
             self.shouldRun = true
             self.startListener()
-            self.startReaper()
-            self.startAntigravityMonitor()
+            self.updateReaper()
         }
     }
 
@@ -61,10 +90,8 @@ final class HookServer {
         queue.async { [weak self] in
             guard let self else { return }
             self.shouldRun = false
-            self.reaperTimer?.cancel()
-            self.reaperTimer = nil
-            self.antigravityTimer?.cancel()
-            self.antigravityTimer = nil
+            self.updateReaper()
+            self.clearSessions()
             self.listener?.stateUpdateHandler = nil
             self.listener?.newConnectionHandler = nil
             self.listener?.cancel()
@@ -90,11 +117,11 @@ final class HookServer {
 
         do {
             let newListener = try NWListener(using: params, on: port)
-            newListener.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+            newListener.stateUpdateHandler = { [weak self, weak newListener] state in
+                guard let self, let newListener else { return }
                 switch state {
                 case .ready:
-                    NSLog("zydock: hook server listening on :\(self.port.rawValue)")
+                    NSLog("zydock: hook server listening on :\(newListener.port?.rawValue ?? self.port.rawValue)")
                     self.setListening(true)
                 case .failed(let error):
                     NSLog("zydock: hook server failed: \(error)")
@@ -138,8 +165,13 @@ final class HookServer {
 
     // MARK: - Stale Session Reaper
 
-    private func startReaper() {
-        reaperTimer?.cancel()
+    private func updateReaper() {
+        guard shouldRun, trackingEnabled, !allowedAgents.isEmpty else {
+            reaperTimer?.cancel()
+            reaperTimer = nil
+            return
+        }
+        guard reaperTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + reaperInterval, repeating: reaperInterval)
         timer.setEventHandler { [weak self] in
@@ -150,72 +182,57 @@ final class HookServer {
     }
 
     private func reapStale(now: Date) {
-        var expired: [StateUpdate] = []
         for (id, session) in sessions {
-            let ttl = (session.state == .idle) ? idleTTL : activeTTL
-            if now.timeIntervalSince(session.updatedAt) >= ttl {
-                expired.append(StateUpdate(
-                    sessionID: id,
-                    agent: AgentKind(rawValue: session.agent) ?? .unknown,
-                    state: .disconnected,
-                    tool: nil,
-                    cwd: session.cwd.isEmpty ? nil : session.cwd,
-                    ts: Self.unixMillis(now)
-                ))
-                sessions.removeValue(forKey: id)
-            }
+            let ttl = session.state == .idle ? idleTTL : activeTTL
+            if now.timeIntervalSince(session.updatedAt) >= ttl { removeSession(id, at: now) }
         }
+    }
 
-        for update in expired {
-            emit(update)
+    private func removeSession(_ id: String, at date: Date = Date()) {
+        approvalMonitors.removeValue(forKey: id)?.stop()
+        guard let session = sessions.removeValue(forKey: id) else { return }
+        if session.agent == "grok" {
+            claimedBy.removeValue(forKey: String(id.dropFirst("grok:".count)))
         }
+        emit(StateUpdate(
+            sessionID: id,
+            agent: AgentKind(rawValue: session.agent) ?? .unknown,
+            state: .disconnected,
+            tool: nil,
+            cwd: session.cwd.isEmpty ? nil : session.cwd,
+            ts: Self.unixMillis(date)
+        ))
+    }
+
+    private func clearSessions() {
+        for id in Array(sessions.keys) { removeSession(id) }
+        claimedBy.removeAll()
     }
 
     // MARK: - Antigravity CLI Approvals
 
-    private func startAntigravityMonitor() {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(200))
-        timer.setEventHandler { [weak self] in
-            self?.refreshAntigravityApprovals()
+    private func updateApprovalMonitor(for session: SessionRecord) {
+        guard session.agent == "antigravity" else { return }
+        let id = session.id
+        if session.hookState == .idle {
+            approvalMonitors.removeValue(forKey: id)?.stop()
+            return
         }
-        antigravityTimer = timer
-        timer.resume()
-    }
-
-    private func refreshAntigravityApprovals() {
-        for (id, var session) in sessions where session.agent == "antigravity" && session.hookState != .idle {
-            let rawID = id.dropFirst("antigravity:".count)
-            guard let conversationID = UUID(uuidString: String(rawID)) else { continue }
-            let database = antigravityConversations
-                .appendingPathComponent(conversationID.uuidString.lowercased() + ".db")
-            guard let waiting = Self.hasAntigravityApproval(in: database),
-                  waiting != session.hasAntigravityApproval else { continue }
-
-            let previousState = session.state
-            session.hasAntigravityApproval = waiting
-            if session.state != previousState {
-                session.updatedAt = Date()
-                emit(session.stateUpdate)
+        guard approvalMonitors[id] == nil,
+              let conversationID = UUID(uuidString: String(id.dropFirst("antigravity:".count))) else { return }
+        let database = antigravityConversations.appendingPathComponent(conversationID.uuidString.lowercased() + ".db")
+        let monitor = AntigravityApprovalMonitor(database: database, queue: queue) { [weak self] waiting in
+            guard let self, var current = self.sessions[id], current.hasAntigravityApproval != waiting else { return }
+            let previousState = current.state
+            current.hasAntigravityApproval = waiting
+            if current.state != previousState {
+                current.updatedAt = Date()
+                self.emit(current.stateUpdate)
             }
-            sessions[id] = session
+            self.sessions[id] = current
         }
-    }
-
-    private static func hasAntigravityApproval(in url: URL) -> Bool? {
-        var database: OpaquePointer?
-        let result = sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil)
-        defer { sqlite3_close(database) }
-        guard result == SQLITE_OK else { return nil }
-
-        // agy stores CORTEX_STEP_STATUS_WAITING (9) while the tool awaits a response.
-        // A normal read-only connection sees updates in the write-ahead log.
-        let sql = "SELECT EXISTS(SELECT 1 FROM steps WHERE status = 9)"
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-        return sqlite3_column_int(statement, 0) != 0
+        approvalMonitors[id] = monitor
+        monitor.start()
     }
 
     // MARK: - HTTP/1.1 Connection Handling
@@ -411,6 +428,11 @@ final class HookServer {
                 return
             }
 
+            guard trackingEnabled, !allowedAgents.isEmpty else {
+                sendEmptyOK(on: connection)
+                return
+            }
+
             let raw: RawHookPayload
             do {
                 raw = try JSONDecoder().decode(RawHookPayload.self, from: body)
@@ -421,7 +443,9 @@ final class HookServer {
 
             let routeAgent = Self.agentFromPath(path)
             let event = Self.normalizePayload(routeAgent: routeAgent, raw: raw)
-            handleEvent(event)
+            if let agent = CodingAgent(rawValue: event.agent), allowedAgents.contains(agent) {
+                handleEvent(event)
+            }
 
             // Respond 200 immediately — hooks have short timeouts.
             sendEmptyOK(on: connection)
@@ -516,34 +540,15 @@ final class HookServer {
             } else if agent == "grok" {
                 claimedBy[rawID] = "grok"
                 let ghostID = "claude:\(rawID)"
-                if let ghost = sessions.removeValue(forKey: ghostID) {
-                    emit(StateUpdate(
-                        sessionID: ghostID,
-                        agent: .claude,
-                        state: .disconnected,
-                        tool: nil,
-                        cwd: ghost.cwd.isEmpty ? nil : ghost.cwd,
-                        ts: Self.unixMillis(Date())
-                    ))
-                }
+                removeSession(ghostID)
             }
         }
 
         // Namespace by agent so IDs from different tools never collide.
         let sessionID = "\(agent):\(rawID)"
-        let agentKind = AgentKind(rawValue: agent) ?? .unknown
 
         if event.eventName == "SessionEnd" {
-            if let session = sessions.removeValue(forKey: sessionID) {
-                emit(StateUpdate(
-                    sessionID: sessionID,
-                    agent: agentKind,
-                    state: .disconnected,
-                    tool: nil,
-                    cwd: session.cwd.isEmpty ? nil : session.cwd,
-                    ts: Self.unixMillis(Date())
-                ))
-            }
+            removeSession(sessionID)
             return
         }
 
@@ -603,6 +608,7 @@ final class HookServer {
         }
         session.toolName = toolName
         sessions[sessionID] = session
+        updateApprovalMonitor(for: session)
 
         if session.state != previousState || toolName != previousTool {
             emit(session.stateUpdate)
