@@ -875,6 +875,7 @@ private struct IntegrationsSettingsPane: View {
                         subtitle: "Fetch local weather for the top bar.",
                         icon: "location.fill",
                         status: permissions.location,
+                        prompt: permissions.locationPrompt,
                         onAction: { permissions.requestLocation() },
                         onOpenSettings: { permissions.openLocationSettings() }
                     )
@@ -981,6 +982,7 @@ private struct IntegrationsSettingsPane: View {
         subtitle: String,
         icon: String,
         status: PermissionsManager.Status,
+        prompt: PermissionsManager.LocationPrompt = .ready,
         onAction: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) -> some View {
@@ -993,8 +995,9 @@ private struct IntegrationsSettingsPane: View {
 
                 switch status {
                 case .notDetermined:
-                    Button("Allow", action: onAction)
-                        .buttonStyle(ZydockActionButtonStyle(prominent: true))
+                    Button(prompt.buttonTitle, action: onAction)
+                        .buttonStyle(ZydockActionButtonStyle(prominent: prompt == .ready))
+                        .disabled(prompt == .requesting)
                 case .denied:
                     Button("Open Settings", action: onOpenSettings)
                         .buttonStyle(ZydockActionButtonStyle())

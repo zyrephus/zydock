@@ -159,6 +159,7 @@ struct OnboardingView: View {
                 ) {
                     permissionControl(
                         status: permissions.location,
+                        prompt: permissions.locationPrompt,
                         onAllow: { permissions.requestLocation() },
                         onOpenSettings: { permissions.openLocationSettings() }
                     )
@@ -289,6 +290,7 @@ struct OnboardingView: View {
     @ViewBuilder
     private func permissionControl(
         status: PermissionsManager.Status,
+        prompt: PermissionsManager.LocationPrompt = .ready,
         onAllow: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) -> some View {
@@ -296,8 +298,9 @@ struct OnboardingView: View {
         case .authorized:
             StatusPill(text: "Allowed", tone: .positive)
         case .notDetermined:
-            Button("Allow", action: onAllow)
-                .buttonStyle(ZydockActionButtonStyle(prominent: true))
+            Button(prompt.buttonTitle, action: onAllow)
+                .buttonStyle(ZydockActionButtonStyle(prominent: prompt == .ready))
+                .disabled(prompt == .requesting)
         case .denied:
             Button("Open Settings", action: onOpenSettings)
                 .buttonStyle(ZydockActionButtonStyle())
