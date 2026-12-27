@@ -364,17 +364,6 @@ private struct AppearanceSettingsPane: View {
     @AppStorage(NotchGlassAppearance.tintOpacityKey) private var glassTintOpacity = NotchGlassAppearance.defaultTintOpacity
     @AppStorage(NotchGlassAppearance.notchShadeKey) private var notchShade = NotchGlassAppearance.defaultNotchShade
 
-    private var tintColorBinding: Binding<Color> {
-        Binding(
-            get: { NotchGlassAppearance.tintColor(for: glassTintRGB) },
-            set: { newColor in
-                if let rgb = NotchGlassAppearance.tintRGB(for: newColor) {
-                    glassTintRGB = rgb
-                }
-            }
-        )
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 0) {
@@ -401,8 +390,7 @@ private struct AppearanceSettingsPane: View {
                             title: "Tint Color",
                             subtitle: "Color cast blended behind notch content."
                         ) {
-                            ColorPicker("", selection: tintColorBinding, supportsOpacity: false)
-                                .labelsHidden()
+                            GlassTintPicker(rgb: $glassTintRGB)
                         }
                         SettingsDivider()
                         glassSliderRow(
@@ -519,6 +507,272 @@ private struct AppearanceSettingsPane: View {
                     .frame(width: 38, alignment: .trailing)
             }
         }
+    }
+}
+
+private struct GlassTintPicker: View {
+    @Binding var rgb: Int
+    @State private var showsPicker = false
+
+    var body: some View {
+        Button {
+            showsPicker.toggle()
+        } label: {
+            HStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(NotchGlassAppearance.tintColor(for: rgb))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 4)
+                            .strokeBorder(ZydockChrome.borderStrong)
+                    }
+                    .frame(width: 20, height: 14)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(ZydockChrome.secondaryText)
+            }
+        }
+        .buttonStyle(ZydockActionButtonStyle())
+        .accessibilityLabel("Choose tint color")
+        .accessibilityValue(GlassTintPalette.hexString(for: rgb))
+        .popover(isPresented: $showsPicker, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            GlassTintPalette(rgb: $rgb)
+        }
+    }
+}
+
+private struct GlassTintPalette: View {
+    @Binding var rgb: Int
+    @State private var hexInput = ""
+    @State private var showsHexError = false
+
+    private static let swatches = [
+        ("Black", NotchGlassAppearance.defaultTintRGB), ("Slate", 0x596579),
+        ("Silver", 0xADB5C3), ("Sand", 0xD6B58C), ("Amber", 0xCA8A45), ("Rose", 0xD16E83),
+        ("Mint", 0x64B99D), ("Teal", 0x348B9F), ("Sky", 0x629BD7),
+        ("Indigo", 0x706BCE), ("Lavender", 0xAA83D9), ("Pink", 0xDC89B5)
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Tint Color")
+                .font(.system(size: 13, weight: .semibold))
+
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow {
+                    swatchButtons(Self.swatches.prefix(6))
+                }
+                GridRow {
+                    swatchButtons(Self.swatches.suffix(6))
+                }
+            }
+
+            GlassTintSpectrum(rgb: $rgb)
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Text("Hex")
+                    .font(.system(size: 12, weight: .medium))
+                TextField("#RRGGBB", text: $hexInput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Hex color")
+                    .onChange(of: hexInput) { _, value in
+                        showsHexError = false
+                        if let color = Self.parseHex(value) {
+                            rgb = color
+                        }
+                    }
+                    .onSubmit {
+                        if let color = Self.parseHex(hexInput) {
+                            hexInput = Self.hexString(for: color)
+                        } else {
+                            showsHexError = true
+                        }
+                    }
+            }
+
+            if showsHexError {
+                Text("Enter six digits, such as #629BD7.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ZydockChrome.warning)
+            }
+        }
+        .padding(14)
+        .frame(width: 230)
+        .onAppear { hexInput = Self.hexString(for: rgb) }
+        .onChange(of: rgb) { _, color in
+            if Self.parseHex(hexInput) != color {
+                hexInput = Self.hexString(for: color)
+            }
+        }
+    }
+
+    private func swatchButtons(_ colors: ArraySlice<(String, Int)>) -> some View {
+        ForEach(Array(colors), id: \.1) { name, color in
+            let isSelected = rgb == color
+            Button {
+                rgb = color
+                hexInput = Self.hexString(for: color)
+                showsHexError = false
+            } label: {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(NotchGlassAppearance.tintColor(for: color))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(isSelected ? .white : ZydockChrome.borderStrong,
+                                          lineWidth: isSelected ? 2 : 1)
+                    }
+                    .overlay {
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.9), radius: 2)
+                        }
+                    }
+                    .frame(width: 25, height: 25)
+            }
+            .buttonStyle(.plain)
+            .help(name)
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+    }
+
+    static func hexString(for rgb: Int) -> String {
+        String(format: "#%06X", rgb & 0xFFFFFF)
+    }
+
+    private static func parseHex(_ value: String) -> Int? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = trimmed.hasPrefix("#") ? trimmed.dropFirst() : trimmed[...]
+        guard digits.utf8.count == 6,
+              digits.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        return Int(digits, radix: 16)
+    }
+}
+
+private struct GlassTintSpectrum: View {
+    @Binding var rgb: Int
+    @State private var hue = 0.0
+    @State private var saturation = 0.0
+    @State private var brightness = 0.0
+
+    private static let hueColors = (0...6).map {
+        Color(hue: Double($0) / 6, saturation: 1, brightness: 1)
+    }
+
+    var body: some View {
+        VStack(spacing: 9) {
+            GeometryReader { geometry in
+                let size = geometry.size
+                let radius = 6.0
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(LinearGradient(
+                        colors: [.white, Color(hue: hue, saturation: 1, brightness: 1)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6).fill(LinearGradient(
+                            colors: [.clear, .black], startPoint: .top, endPoint: .bottom
+                        ))
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(ZydockChrome.borderStrong)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        thumb(color: NotchGlassAppearance.tintColor(for: rgb))
+                            .position(x: radius + saturation * (size.width - 2 * radius),
+                                      y: radius + (1 - brightness) * (size.height - 2 * radius))
+                            .allowsHitTesting(false)
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                        saturation = Self.clamped((value.location.x - radius) / max(1, size.width - 2 * radius))
+                        brightness = 1 - Self.clamped((value.location.y - radius) / max(1, size.height - 2 * radius))
+                        updateTint()
+                    })
+            }
+            .frame(height: 96)
+            .accessibilityRepresentation {
+                VStack {
+                    Slider(value: component($saturation)) { Text("Saturation") }
+                    Slider(value: component($brightness)) { Text("Brightness") }
+                }
+            }
+
+            GeometryReader { geometry in
+                let travel = max(1, geometry.size.width - 14)
+                Capsule()
+                    .fill(LinearGradient(colors: Self.hueColors, startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 10)
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .topLeading) {
+                        thumb(color: Color(hue: hue, saturation: 1, brightness: 1))
+                            .position(x: 7 + hue * travel, y: geometry.size.height / 2)
+                            .allowsHitTesting(false)
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                        hue = Self.clamped((value.location.x - 7) / travel)
+                        updateTint()
+                    })
+            }
+            .frame(height: 18)
+            .accessibilityRepresentation {
+                Slider(value: component($hue)) { Text("Hue") }
+            }
+        }
+        .onAppear { syncFromTint() }
+        .onChange(of: rgb) { _, value in
+            if value != spectrumRGB { syncFromTint() }
+        }
+    }
+
+    private func thumb(color: Color) -> some View {
+        Circle()
+            .fill(color)
+            .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+            .frame(width: 13, height: 13)
+            .shadow(color: .black.opacity(0.65), radius: 2)
+    }
+
+    private func component(_ binding: Binding<Double>) -> Binding<Double> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { value in
+                binding.wrappedValue = value
+                updateTint()
+            }
+        )
+    }
+
+    private var spectrumRGB: Int {
+        let color = NSColor(deviceHue: hue, saturation: saturation, brightness: brightness, alpha: 1)
+        let red = Int((color.redComponent * 255).rounded())
+        let green = Int((color.greenComponent * 255).rounded())
+        let blue = Int((color.blueComponent * 255).rounded())
+        return (red << 16) | (green << 8) | blue
+    }
+
+    private func updateTint() {
+        rgb = spectrumRGB
+    }
+
+    private func syncFromTint() {
+        let color = NSColor(deviceRed: Double((rgb >> 16) & 255) / 255,
+                            green: Double((rgb >> 8) & 255) / 255,
+                            blue: Double(rgb & 255) / 255, alpha: 1)
+        if color.saturationComponent > 0 { hue = color.hueComponent }
+        saturation = color.saturationComponent
+        brightness = color.brightnessComponent
+    }
+
+    private static func clamped(_ value: Double) -> Double {
+        min(max(value, 0), 1)
     }
 }
 
