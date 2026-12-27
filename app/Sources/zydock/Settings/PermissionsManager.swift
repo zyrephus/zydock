@@ -28,6 +28,22 @@ final class PermissionsManager: NSObject, ObservableObject {
         }
     }
 
+    enum LocationPrompt: Equatable {
+        case ready, requesting, openSettings
+
+        var buttonTitle: String {
+            switch self {
+            case .ready: return "Allow"
+            case .requesting: return "Requesting…"
+            case .openSettings: return "Open Settings"
+            }
+        }
+    }
+
+    @Published private(set) var locationPrompt: LocationPrompt = .ready
+    let weatherLocations = PassthroughSubject<CLLocationCoordinate2D, Never>()
+    let weatherLocationFailures = PassthroughSubject<Void, Never>()
+
     @Published private(set) var calendar: Status = .notDetermined
     @Published private(set) var location: Status = .notDetermined
     @Published private(set) var camera: Status = .notDetermined
@@ -38,11 +54,14 @@ final class PermissionsManager: NSObject, ObservableObject {
 
     private let eventStore = EKEventStore()
     private let locationManager = CLLocationManager()
+    private var didRequestLocationPrompt = false
+    private var locationPromptTimeout: Task<Void, Never>?
     private var activeObserver: NSObjectProtocol?
 
     override init() {
         super.init()
         locationManager.delegate = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyKilometer
         refreshAll()
 
         activeObserver = NotificationCenter.default.addObserver(
@@ -50,7 +69,10 @@ final class PermissionsManager: NSObject, ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refreshAll() }
+            Task { @MainActor in
+                self?.refreshAll()
+                self?.presentLocationPromptIfActive()
+            }
         }
     }
 
@@ -62,13 +84,11 @@ final class PermissionsManager: NSObject, ObservableObject {
 
     func refreshAll() {
         let prevCal = calendar
-        let prevLoc = location
         let prevCam = camera
         let prevFiles = files
         let prevAuto = automation
 
         let nextCal = currentCalendarStatus()
-        let nextLoc = currentLocationStatus()
         let nextCam = currentCameraStatus()
         let nextFiles = currentFilesStatus()
         let nextAuto = currentAutomationStatus()
@@ -78,9 +98,7 @@ final class PermissionsManager: NSObject, ObservableObject {
         if !(prevCal == .authorized && nextCal == .notDetermined) {
             calendar = nextCal
         }
-        if !(prevLoc == .authorized && nextLoc == .notDetermined) {
-            location = nextLoc
-        }
+        let locationChanged = refreshLocationStatus()
         if !(prevCam == .authorized && nextCam == .notDetermined) {
             camera = nextCam
         }
@@ -91,7 +109,7 @@ final class PermissionsManager: NSObject, ObservableObject {
             automation = nextAuto
         }
 
-        if prevCal != calendar || prevLoc != location || prevCam != camera || prevFiles != files || prevAuto != automation {
+        if prevCal != calendar || locationChanged || prevCam != camera || prevFiles != files || prevAuto != automation {
             NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
         }
     }
@@ -124,15 +142,57 @@ final class PermissionsManager: NSObject, ObservableObject {
     // MARK: - Location (Weather)
 
     func requestLocation() {
-        if location == .denied {
+        if refreshLocationStatus() {
+            NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
+        }
+        if location == .denied || (location == .notDetermined && locationPrompt == .openSettings) {
             openLocationSettings()
             return
         }
+        guard location == .notDetermined, locationPrompt == .ready else { return }
+
+        locationPrompt = .requesting
+        didRequestLocationPrompt = false
+        // The notch is a nonactivating panel. Core Location presents the system
+        // prompt only while zydock is in the foreground.
+        NSApp.activate()
+        presentLocationPromptIfActive()
+        locationPromptTimeout?.cancel()
+        locationPromptTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled, location == .notDetermined else { return }
+            // A system-managed or previously dismissed prompt may never call back.
+            // Leave the prompt alone if it is visible and provide a recovery action.
+            locationPrompt = .openSettings
+        }
+    }
+
+    private func presentLocationPromptIfActive() {
+        guard NSApp.isActive, location == .notDetermined, locationPrompt == .requesting,
+              !didRequestLocationPrompt else { return }
+        didRequestLocationPrompt = true
         locationManager.requestWhenInUseAuthorization()
+    }
+
+    func requestWeatherLocation() {
+        guard location == .authorized else { return }
+        locationManager.requestLocation()
     }
 
     func openLocationSettings() {
         openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+    }
+
+    private func refreshLocationStatus() -> Bool {
+        let next = currentLocationStatus()
+        let changed = location != next
+        if changed { location = next }
+        if next != .notDetermined {
+            locationPromptTimeout?.cancel()
+            locationPromptTimeout = nil
+            locationPrompt = .ready
+        }
+        return changed
     }
 
     // MARK: - Camera (Quick Mirror)
@@ -310,7 +370,26 @@ final class PermissionsManager: NSObject, ObservableObject {
 extension PermissionsManager: CLLocationManagerDelegate {
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            self.refreshAll()
+            if self.refreshLocationStatus() {
+                NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let coordinate = locations.last?.coordinate else { return }
+        Task { @MainActor in
+            guard self.location == .authorized else { return }
+            self.weatherLocations.send(coordinate)
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor in
+            if self.refreshLocationStatus() {
+                NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
+            }
+            self.weatherLocationFailures.send(())
         }
     }
 }
