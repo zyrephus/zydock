@@ -20,7 +20,6 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       XCODEGEN_VERSION: "2.45.3"
       XCODEGEN_ZIP_SHA256: "0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878"
 
@@ -36,15 +35,23 @@ jobs:
           set -euo pipefail
           evidence="$RUNNER_TEMP/verify-evidence"
           mkdir -p "$evidence"
-          exec > >(tee "$evidence/setup.log") 2>&1
-          install_dir=$(mktemp -d "$RUNNER_TEMP/xcodegen.XXXXXX")
-          archive="$install_dir/xcodegen.zip"
-          curl -fsSL --retry 3 -o "$archive" \
-            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
-          printf '%s  %s\n' "$XCODEGEN_ZIP_SHA256" "$archive" | shasum -a 256 -c -
-          unzip -q "$archive" -d "$install_dir"
-          "$install_dir/xcodegen/bin/xcodegen" --version
-          printf '%s\n' "$install_dir/xcodegen/bin" >> "$GITHUB_PATH"
+          {
+            preferred_xcode=/Applications/Xcode_26.6.app/Contents/Developer
+            if [[ -d "$preferred_xcode" ]]; then
+              export DEVELOPER_DIR="$preferred_xcode"
+              printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            fi
+            xcodebuild -version
+
+            install_dir=$(mktemp -d "$RUNNER_TEMP/xcodegen.XXXXXX")
+            archive="$install_dir/xcodegen.zip"
+            curl -fsSL --retry 3 -o "$archive" \
+              "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+            printf '%s  %s\n' "$XCODEGEN_ZIP_SHA256" "$archive" | shasum -a 256 -c -
+            unzip -q "$archive" -d "$install_dir"
+            "$install_dir/xcodegen/bin/xcodegen" --version
+            printf '%s\n' "$install_dir/xcodegen/bin" >> "$GITHUB_PATH"
+          } 2>&1 | tee "$evidence/setup.log"
 
       - name: Run verification suite
         shell: bash

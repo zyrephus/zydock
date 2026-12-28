@@ -3,6 +3,7 @@ import SwiftUI
 import XCTest
 
 final class StateAndTimingTests: XCTestCase {
+    @MainActor
     func testSessionStateTransitionsOrderAndAcknowledgeDone() async {
         let state = SessionState()
         var changes: [SessionInfo] = []
@@ -111,6 +112,8 @@ final class StateAndTimingTests: XCTestCase {
     }
 
     private func drainMainQueue() async {
-        await MainActor.run {}
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 }

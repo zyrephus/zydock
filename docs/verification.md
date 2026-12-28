@@ -10,9 +10,11 @@ a DMG, or changing macOS privacy settings.
 - `make test` runs the Swift tests without the full Debug and Release build checks.
 - `make test-agents` runs the standalone hook integration checks.
 
-Use macOS 26 or later and Xcode with the macOS 26 SDK or later. The GitHub runner
-uses Xcode 26.6. Set `DEVELOPER_DIR` for a single invocation if more than one
-Xcode is installed. Use XcodeGen 2.45.3 to match the checked-in project and scheme.
+Use macOS 26 or later and Xcode with the macOS 26 SDK or later. CI prefers
+Xcode 26.6 when installed and otherwise uses the runner's default Xcode, subject to
+the same SDK check. Set `DEVELOPER_DIR` for a single local invocation if more than
+one Xcode is installed. CI pins XcodeGen 2.45.3. Local verification accepts
+another version when it generates the same project and shared schemes.
 The verifier generates into a temporary directory and compares the project and
 shared schemes with the checkout. To regenerate after changing the spec, run
 `(cd app && xcodegen generate)`.
@@ -20,7 +22,8 @@ shared schemes with the checkout. To regenerate after changing the spec, run
 ## Artifacts
 
 Every invocation prints the path to its new evidence directory. The default is
-`.verify/` in the checkout. To keep the evidence after removing a worktree, run
+`.verify/` in the checkout. Relative paths resolve from the repository root. To
+keep the evidence after removing a worktree, run
 `make verify VERIFY_OUT_DIR="/path/to/persistent/evidence"`. Each run keeps a
 revision and exit-status manifest, toolchain details, step logs, and available
 `.xcresult` bundles. The check stops at the first failure and keeps what it

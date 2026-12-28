@@ -9,17 +9,18 @@ case "$mode" in
   *) printf 'Usage: %s [verify|test]\n' "$0" >&2; exit 2 ;;
 esac
 
+revision=$(git rev-parse HEAD)
+worktree_status=$(git status --porcelain)
 output_root=${VERIFY_OUT_DIR:-.verify}
 mkdir -p "$output_root"
 output_root=$(cd "$output_root" && pwd -P)
-revision=$(git rev-parse HEAD)
 run_dir=$(mktemp -d "$output_root/$(date -u +%Y%m%dT%H%M%SZ)-${revision:0:12}.XXXXXX")
 manifest="$run_dir/manifest.txt"
 started=$SECONDS
 printf 'Evidence: %s\n' "$run_dir"
 printf 'revision=%s\nmode=%s\nstarted_utc=%s\n' \
   "$revision" "$mode" "$(date -u +%FT%TZ)" > "$manifest"
-if [[ -n $(git status --porcelain) ]]; then
+if [[ -n "$worktree_status" ]]; then
   printf 'worktree=dirty\n' >> "$manifest"
 else
   printf 'worktree=clean\n' >> "$manifest"
@@ -56,8 +57,14 @@ run_step() {
 }
 
 record_tools() {
-  sw_vers && uname -m && xcodebuild -version && xcrun --sdk macosx --show-sdk-version &&
-    xcrun swift --version
+  local sdk
+  sw_vers && uname -m && xcodebuild -version && xcrun swift --version || return
+  sdk=$(xcrun --sdk macosx --show-sdk-version) || return
+  printf 'macOS SDK: %s\n' "$sdk"
+  if ! [[ "${sdk%%.*}" -ge 26 ]]; then
+    printf 'Verification requires the macOS 26 SDK or later.\n' >&2
+    return 1
+  fi
 }
 
 check_project() {
@@ -65,8 +72,7 @@ check_project() {
   version=$(xcodegen --version) || return
   printf '%s\n' "$version"
   if [[ "$version" != 'Version: 2.45.3' ]]; then
-    printf 'Project generation requires XcodeGen 2.45.3.\n' >&2
-    return 1
+    printf 'CI uses XcodeGen 2.45.3. Checking drift with the installed version.\n' >&2
   fi
 
   # Generate against the current sources without rewriting the checkout.
