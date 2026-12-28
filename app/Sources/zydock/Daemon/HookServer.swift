@@ -14,6 +14,7 @@ final class HookServer {
     private let reaperInterval: TimeInterval = 60
     private let maxRequestBytes = 4 * 1024 * 1024
     private let antigravityConversations: URL
+    private let clock: () -> Date
 
     private var listener: NWListener?
     private var reaperTimer: DispatchSourceTimer?
@@ -43,10 +44,13 @@ final class HookServer {
         set { queue.sync { _onListeningChange = newValue } }
     }
 
-    init(port: NWEndpoint.Port = 6767, conversations: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)) {
+    init(port: NWEndpoint.Port = 6767,
+         conversations: URL = FileManager.default.homeDirectoryForCurrentUser
+             .appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true),
+         now: @escaping () -> Date = Date.init) {
         self.port = port
         self.antigravityConversations = conversations
+        self.clock = now
     }
 
     var listeningPort: UInt16? {
@@ -175,10 +179,17 @@ final class HookServer {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + reaperInterval, repeating: reaperInterval)
         timer.setEventHandler { [weak self] in
-            self?.reapStale(now: Date())
+            guard let self else { return }
+            self.reapStale(now: self.clock())
         }
         reaperTimer = timer
         timer.resume()
+    }
+
+    func reapStaleSessions() {
+        queue.sync {
+            reapStale(now: clock())
+        }
     }
 
     private func reapStale(now: Date) {
@@ -188,7 +199,8 @@ final class HookServer {
         }
     }
 
-    private func removeSession(_ id: String, at date: Date = Date()) {
+    private func removeSession(_ id: String, at date: Date? = nil) {
+        let timestamp = date ?? clock()
         approvalMonitors.removeValue(forKey: id)?.stop()
         guard let session = sessions.removeValue(forKey: id) else { return }
         if session.agent == "grok" {
@@ -200,7 +212,7 @@ final class HookServer {
             state: .disconnected,
             tool: nil,
             cwd: session.cwd.isEmpty ? nil : session.cwd,
-            ts: Self.unixMillis(date)
+            ts: Self.unixMillis(timestamp)
         ))
     }
 
@@ -226,7 +238,7 @@ final class HookServer {
             let previousState = current.state
             current.hasAntigravityApproval = waiting
             if current.state != previousState {
-                current.updatedAt = Date()
+                current.updatedAt = self.clock()
                 self.emit(current.stateUpdate)
             }
             self.sessions[id] = current
@@ -552,13 +564,14 @@ final class HookServer {
             return
         }
 
+        let now = clock()
         var session = sessions[sessionID] ?? SessionRecord(
             id: sessionID,
             agent: agent,
             hookState: .disconnected,
             toolName: "",
             cwd: "",
-            updatedAt: Date()
+            updatedAt: now
         )
 
         if !event.cwd.isEmpty {
@@ -598,7 +611,6 @@ final class HookServer {
             return
         }
 
-        let now = Date()
         let previousState = session.state
         let previousTool = session.toolName
         session.updatedAt = now

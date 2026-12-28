@@ -72,9 +72,16 @@ struct HookInstaller {
     private static let endpoint = "http://localhost:6767/events"
     private let home: URL
     private let files = FileManager.default
+    private let writeAtomically: (Data, URL) throws -> Void
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    init(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        writeAtomically: @escaping (Data, URL) throws -> Void = { data, url in
+            try data.write(to: url, options: .atomic)
+        }
+    ) {
         self.home = home
+        self.writeAtomically = writeAtomically
     }
 
     enum ConfigError: LocalizedError {
@@ -178,7 +185,7 @@ struct HookInstaller {
     private func replace(_ data: Data, at url: URL, original: Data?) throws {
         guard try readData(at: url) == original else { throw ConfigError.changed }
         try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        try writeAtomically(data, url)
     }
 
     private func installingHooks(for agent: CodingAgent, in root: JSON) throws -> JSON {

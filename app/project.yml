@@ -28,3 +28,35 @@ targets:
         Debug:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: "-"
+
+  zydockTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests
+      - Sources/zydock/Daemon/AgentIntegrations.swift
+      - Sources/zydock/Daemon/AntigravityApprovalMonitor.swift
+      - Sources/zydock/Daemon/HookInstaller.swift
+      - Sources/zydock/Daemon/HookServer.swift
+      - Sources/zydock/Daemon/SessionState.swift
+      - Sources/zydock/Onboarding/OnboardingState.swift
+      - Sources/zydock/Notch/NotchTiming.swift
+      - Sources/zydock/Settings/PermissionsManager.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wilson.zydockTests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ZYDOCK_XCTEST"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+schemes:
+  zydock:
+    build:
+      targets:
+        zydock: all
+        zydockTests: [test]
+    test:
+      config: Debug
+      targets:
+        - zydockTests
