@@ -291,26 +291,24 @@ final class PermissionsManager: NSObject, ObservableObject {
     // MARK: - Private status readers
 
     private func currentCalendarStatus() -> Status {
-        let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(macOS 14, *) {
-            switch status {
-            case .authorized, .fullAccess: return .authorized
-            case .denied, .restricted, .writeOnly: return .denied
-            case .notDetermined: return .notDetermined
-            @unknown default: return .notDetermined
-            }
-        } else {
-            switch status {
-            case .authorized: return .authorized
-            case .denied, .restricted: return .denied
-            case .notDetermined: return .notDetermined
-            @unknown default: return .notDetermined
-            }
+        Self.calendarStatus(for: EKEventStore.authorizationStatus(for: .event))
+    }
+
+    nonisolated static func calendarStatus(for status: EKAuthorizationStatus) -> Status {
+        switch status {
+        case .authorized, .fullAccess: return .authorized
+        case .denied, .restricted, .writeOnly: return .denied
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
         }
     }
 
     private func currentLocationStatus() -> Status {
-        switch locationManager.authorizationStatus {
+        Self.locationStatus(for: locationManager.authorizationStatus)
+    }
+
+    nonisolated static func locationStatus(for status: CLAuthorizationStatus) -> Status {
+        switch status {
         case .authorized, .authorizedAlways, .authorizedWhenInUse: return .authorized
         case .denied, .restricted: return .denied
         case .notDetermined: return .notDetermined
@@ -319,7 +317,11 @@ final class PermissionsManager: NSObject, ObservableObject {
     }
 
     private func currentCameraStatus() -> Status {
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        Self.cameraStatus(for: AVCaptureDevice.authorizationStatus(for: .video))
+    }
+
+    nonisolated static func cameraStatus(for status: AVAuthorizationStatus) -> Status {
+        switch status {
         case .authorized: return .authorized
         case .denied, .restricted: return .denied
         case .notDetermined: return .notDetermined

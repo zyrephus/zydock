@@ -11,7 +11,9 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
     guard try condition() else { throw CheckFailure(message: message) }
 }
 
+#if !ZYDOCK_XCTEST
 @main
+#endif
 struct AgentIntegrationChecks {
     static func main() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -24,7 +26,7 @@ struct AgentIntegrationChecks {
     }
 
     @MainActor
-    private static func checkConfiguration(in home: URL) throws {
+    static func checkConfiguration(in home: URL) throws {
         let suite = "zydock-test-\(UUID())"
         guard let defaults = UserDefaults(suiteName: suite) else {
             throw CheckFailure(message: "Could not open fixture defaults")
@@ -109,7 +111,7 @@ struct AgentIntegrationChecks {
         try check(authorized.isEmpty && !installer.containsHooks(for: .codex), "Connect overrode Codex's disabled flag")
     }
 
-    private static func checkTracking(in conversations: URL) async throws {
+    static func checkTracking(in conversations: URL) async throws {
         let server = HookServer(port: .any, conversations: conversations)
         server.setAllowedAgents([.claude, .antigravity])
         server.start()
@@ -186,7 +188,7 @@ struct AgentIntegrationChecks {
         try contents.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private static func post(_ body: String, agent: String, port: UInt16) async throws {
+    static func post(_ body: String, agent: String, port: UInt16) async throws {
         guard let url = URL(string: "http://127.0.0.1:\(port)/events/\(agent)") else {
             throw CheckFailure(message: "Invalid test URL")
         }
@@ -197,7 +199,7 @@ struct AgentIntegrationChecks {
         try check((response as? HTTPURLResponse)?.statusCode == 200, "Expected hook acknowledgement")
     }
 
-    private static func waitFor(_ description: String, condition: () -> Bool) async throws {
+    static func waitFor(_ description: String, condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(4)
         while !condition() {
             guard ContinuousClock.now < deadline else { throw CheckFailure(message: "Timed out waiting for \(description)") }
