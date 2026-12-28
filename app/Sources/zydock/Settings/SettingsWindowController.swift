@@ -22,6 +22,7 @@ final class SettingsWindowController {
         let host = NSHostingController(rootView: SettingsView(pane: pane ?? .general))
         let window = NSWindow(contentViewController: host)
         window.title = "zydock Settings"
+        window.setAccessibilityIdentifier("settings.window")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.styleMask = [.titled, .closable, .fullSizeContentView]

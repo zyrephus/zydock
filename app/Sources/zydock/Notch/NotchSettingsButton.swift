@@ -16,6 +16,8 @@ struct NotchSettingsButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(NotchPressStyle())
+        .accessibilityLabel("Settings")
+        .accessibilityIdentifier("notch.settingsButton")
         .onHover { entering in
             withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
                 hovering = entering

@@ -21,31 +21,45 @@ struct TabContentView: View {
                 switch selectedTabID {
                 case "home":
                     HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("notch.content.home")
                         .transition(transition)
                 case "claudeCode":
                     if let sessionState {
                         ClaudeCodeView(sessionState: sessionState)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("notch.content.claudeCode")
                             .popIn(isExpanded)
                             .transition(transition)
                     } else {
                         HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("notch.content.home")
                             .transition(transition)
                     }
                 case "tray":
                     if let trayManager {
                         TrayView(trayManager: trayManager, isDropTargeted: isTrayDropTargeted)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("notch.content.tray")
                             .popIn(isExpanded)
                             .transition(transition)
                     } else {
                         HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("notch.content.home")
                             .transition(transition)
                     }
                 case "system":
                     SystemView(metrics: metrics, isExpanded: isExpanded)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("notch.content.system")
                         .popIn(isExpanded)
                         .transition(transition)
                 default:
                     HomeView(nowPlaying: nowPlaying, metrics: metrics, calendar: calendar, isExpanded: isExpanded)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("notch.content.home")
                         .transition(transition)
                 }
             }

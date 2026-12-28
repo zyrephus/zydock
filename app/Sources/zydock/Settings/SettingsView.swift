@@ -112,6 +112,7 @@ struct SettingsView: View {
                     .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("settings.quit")
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
             }
@@ -148,6 +149,8 @@ struct SettingsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.sidebar.\(pane.rawValue)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Detail Pane
@@ -159,6 +162,7 @@ struct SettingsView: View {
                     Text(selectedPane.title)
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(ZydockChrome.primaryText)
+                        .accessibilityIdentifier("settings.detailTitle")
                     Text(paneSubtitle)
                         .font(.system(size: 12.5))
                         .foregroundStyle(ZydockChrome.secondaryText)
@@ -314,6 +318,7 @@ private struct GeneralSettingsPane: View {
                         }
                         .labelsHidden()
                         .frame(width: 140)
+                        .accessibilityIdentifier("settings.general.defaultTab")
                     }
 
                     SettingsDivider()
@@ -331,6 +336,7 @@ private struct GeneralSettingsPane: View {
                         .labelsHidden()
                         .pickerStyle(.segmented)
                         .frame(width: 110)
+                        .accessibilityIdentifier("settings.general.weatherUnit")
                     }
                 }
             }
@@ -493,6 +499,8 @@ private struct AppearanceSettingsPane: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.appearance.surface.\(background.rawValue)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func glassSliderRow(title: String, subtitle: String, value: Binding<Double>) -> some View {
