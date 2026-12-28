@@ -21,3 +21,4 @@ Notes
 *.a
 dist/
 .gstack/
+.verify/

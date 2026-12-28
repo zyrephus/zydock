@@ -1,0 +1,62 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify macOS (arm64)
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      XCODEGEN_VERSION: "2.45.3"
+      XCODEGEN_ZIP_SHA256: "0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/verify-evidence"
+          mkdir -p "$evidence"
+          exec > >(tee "$evidence/setup.log") 2>&1
+          install_dir=$(mktemp -d "$RUNNER_TEMP/xcodegen.XXXXXX")
+          archive="$install_dir/xcodegen.zip"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          printf '%s  %s\n' "$XCODEGEN_ZIP_SHA256" "$archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$install_dir"
+          "$install_dir/xcodegen/bin/xcodegen" --version
+          printf '%s\n' "$install_dir/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Run verification suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          make verify VERIFY_OUT_DIR="$RUNNER_TEMP/verify-evidence"
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zydock-verify-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify-evidence
+          retention-days: 30
+          if-no-files-found: warn

@@ -1,0 +1,71 @@
+# Headless verification
+
+Use an isolated checkout at the revision you intend to verify. The verifier builds
+and tests from that checkout without opening Zydock, installing the app, packaging
+a DMG, or changing macOS privacy settings.
+
+## Local commands
+
+- `make verify` runs the same headless check as CI.
+- `make test` runs the Swift tests without the full Debug and Release build checks.
+- `make test-agents` runs the standalone hook integration checks.
+
+Use macOS 26 or later and Xcode with the macOS 26 SDK or later. The GitHub runner
+uses Xcode 26.6. Set `DEVELOPER_DIR` for a single invocation if more than one
+Xcode is installed. Use XcodeGen 2.45.3 to match the checked-in project and scheme.
+The verifier generates into a temporary directory and compares the project and
+shared schemes with the checkout. To regenerate after changing the spec, run
+`(cd app && xcodegen generate)`.
+
+## Artifacts
+
+Every invocation prints the path to its new evidence directory. The default is
+`.verify/` in the checkout. To keep the evidence after removing a worktree, run
+`make verify VERIFY_OUT_DIR="/path/to/persistent/evidence"`. Each run keeps a
+revision and exit-status manifest, toolchain details, step logs, and available
+`.xcresult` bundles. The check stops at the first failure and keeps what it
+collected. GitHub retains the evidence artifact for 30 days, subject to the
+repository's retention policy. DerivedData is temporary and stays out of uploads.
+
+## Review a change
+
+1. Identify the base, candidate SHA, and behavior the change is supposed to affect.
+   Run verification against the candidate from a fresh checkout. Record the exact
+   revision and toolchain from the evidence.
+2. Independently choose a regression case for the changed behavior. Where
+   practical, reproduce the failure on the base and confirm that the same case
+   passes on the candidate. For flaky tests, keep the first failure and any rerun
+   together.
+3. Inspect the logs and Xcode result bundles. A build pass covers compilation,
+   packaging of the app bundle, and local signature validation. Native UI,
+   animation, permission prompts, DMG packaging, and notarization require
+   their own checks.
+4. Review the evidence again after a new commit. Use a reviewer who did not
+   author the change for checks that require judgment. Report blocked checks
+   separately from test failures.
+
+## Hosted CI and cost
+
+GitHub Actions uses the standard Apple Silicon `macos-26` runner. The published
+runner image lists macOS 26, Xcode 26.6, and the macOS 26.5 SDK. The workflow
+downloads the pinned XcodeGen release and checks its checksum.
+[Runner image inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)
+[GitHub runner announcement](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)
+
+Zydock is public, so standard hosted compute is free under GitHub's current
+pricing. For a private project, the published standard macOS rate is USD 0.062
+per rounded-up job minute, applied against included usage first. A two- to
+five-minute job would use USD 0.12–0.31 of that allowance or paid compute after
+the allowance is exhausted. This is a budget estimate. Hosted elapsed time
+should be measured on the first authorized run. Uploaded artifacts count toward
+the applicable storage policy.
+[GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+[Runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing)
+
+## Reuse in other repositories
+
+Keep one repo-owned verification command and have CI invoke it directly. Adapt
+the build, test, and bundle checks to the project. Keep evidence separate from
+intermediate build products so the same logs, structured results, and revision
+metadata can be inspected locally or downloaded from CI. Use a dedicated lane
+when a project needs an interactive desktop.

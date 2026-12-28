@@ -14,3 +14,9 @@ Install Xcode with the macOS 26 SDK or later and XcodeGen. The build generates t
 
 - **App**: Swift/SwiftUI macOS notch widget
 - **Hook server**: Receives lifecycle events from CLI tools over local HTTP inside the app
+
+## Verify
+
+Run `make verify` for the headless check used by GitHub Actions, or `make test`
+for the Swift tests. See [Verification](docs/verification.md) for prerequisites,
+artifact locations, and the review checklist.
