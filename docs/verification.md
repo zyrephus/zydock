@@ -49,10 +49,13 @@ repository's retention policy. DerivedData is temporary and stays out of uploads
 
 ## Hosted CI and cost
 
-GitHub Actions uses the standard Apple Silicon `macos-26` runner. The published
-runner image lists macOS 26, Xcode 26.6, and the macOS 26.5 SDK. The workflow
-downloads the pinned XcodeGen release and checks its checksum.
-[Runner image inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)
+GitHub Actions uses the standard `macos-26-intel` runner (`x86_64`) because the
+standard `macos-26` Apple Silicon pool can time out waiting for runner capacity.
+The published runner image lists macOS 26, Xcode 26.6, and the macOS 26.5 SDK.
+The workflow downloads the pinned universal XcodeGen release, checks its
+checksum, publishes a Markdown summary to the job summary for quick remote or
+mobile review, and uploads the full evidence directory as a workflow artifact.
+[Runner image inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)
 [GitHub runner announcement](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)
 
 Zydock is public, so standard hosted compute is free under GitHub's current

@@ -16,8 +16,8 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify macOS (arm64)
-    runs-on: macos-26
+    name: Verify macOS
+    runs-on: macos-26-intel
     timeout-minutes: 30
     env:
       XCODEGEN_VERSION: "2.45.3"
@@ -58,6 +58,121 @@ jobs:
         run: |
           set -euo pipefail
           make verify VERIFY_OUT_DIR="$RUNNER_TEMP/verify-evidence"
+
+      - name: Publish verification summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/verify-evidence" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          evidence_root = Path(sys.argv[1])
+          summary_path = Path(sys.argv[2])
+          manifests = sorted(evidence_root.glob("*/manifest.txt"))
+
+          lines = ["## Zydock Verification Summary", ""]
+          if not manifests:
+              lines.append("No verification manifest was generated (check setup logs).")
+              text = "\n".join(lines) + "\n"
+              summary_path.write_text(text)
+              raise SystemExit(0)
+
+          run_dir = manifests[-1].parent
+          meta = {}
+          steps = []
+          for raw in manifests[-1].read_text().splitlines():
+              if " exit=" in raw:
+                  parts = raw.split()
+                  step = {"name": parts[0]}
+                  for item in parts[1:]:
+                      k, _, v = item.partition("=")
+                      step[k] = v
+                  steps.append(step)
+              elif "=" in raw:
+                  k, _, v = raw.partition("=")
+                  meta[k] = v
+
+          status = "Passed" if meta.get("exit_code") == "0" else f"Failed (exit {meta.get('exit_code', '?')})"
+          lines.append(f"- **Status:** {status}")
+          lines.append(f"- **Revision:** `{meta.get('revision', 'unknown')}`")
+          lines.append(f"- **Duration:** {meta.get('elapsed_seconds', '?')}s")
+          toolchain_log = run_dir / "toolchain.log"
+          if toolchain_log.is_file():
+              tc = " | ".join(line.strip() for line in toolchain_log.read_text().splitlines()[:5] if line.strip())
+              if tc:
+                  lines.append(f"- **Toolchain:** {tc}")
+          lines.append("")
+
+          if steps:
+              lines.extend(["### Steps", "", "| Step | Result | Time |", "| --- | --- | ---: |"])
+              for step in steps:
+                  icon = "Pass" if step.get("exit") == "0" else f"Fail ({step.get('exit', '?')})"
+                  lines.append(f"| `{step['name']}` | {icon} | {step.get('seconds', '?')}s |")
+              lines.append("")
+
+          def run_xcresult(*args):
+              proc = subprocess.run(["xcrun", "xcresulttool", *args], capture_output=True, text=True)
+              if proc.returncode != 0:
+                  return None
+              try:
+                  return json.loads(proc.stdout)
+              except json.JSONDecodeError:
+                  return None
+
+          build_rows = []
+          for cfg in ("Debug", "Release"):
+              bundle = run_dir / f"{cfg}.xcresult"
+              if bundle.exists():
+                  data = run_xcresult("get", "build-results", "--path", str(bundle), "--compact")
+                  if data:
+                      build_rows.append((cfg, data.get("status", "?"), data.get("errorCount", 0), data.get("warningCount", 0)))
+          if build_rows:
+              lines.extend(["### Builds", "", "| Configuration | Status | Errors | Warnings |", "| --- | --- | ---: | ---: |"])
+              for cfg, st, errs, warns in build_rows:
+                  lines.append(f"| `{cfg}` | {st} | {errs} | {warns} |")
+              lines.append("")
+
+          tests_bundle = run_dir / "Tests.xcresult"
+          if tests_bundle.exists():
+              summary = run_xcresult("get", "test-results", "summary", "--path", str(tests_bundle), "--compact")
+              if summary:
+                  lines.extend([
+                      "### Tests",
+                      "",
+                      f"Total: **{summary.get('totalTestCount', 0)}** | "
+                      f"Passed: **{summary.get('passedTests', 0)}** | "
+                      f"Failed: **{summary.get('failedTests', 0)}** | "
+                      f"Skipped: **{summary.get('skippedTests', 0)}**",
+                      "",
+                  ])
+              tests = run_xcresult("get", "test-results", "tests", "--path", str(tests_bundle), "--compact")
+              if tests:
+                  cases = []
+                  def walk(node):
+                      if isinstance(node, dict):
+                          if node.get("nodeType") == "Test Case":
+                              cases.append((node.get("name", "?"), node.get("result", "?")))
+                          for v in node.values():
+                              walk(v)
+                      elif isinstance(node, list):
+                          for item in node:
+                              walk(item)
+                  walk(tests)
+                  if cases:
+                      lines.extend(["| Test Case | Result |", "| --- | --- |"])
+                      for name, res in cases:
+                          lines.append(f"| `{name}` | {res} |")
+                      lines.append("")
+
+          text = "\n".join(lines) + "\n"
+          (run_dir / "summary.md").write_text(text)
+          with summary_path.open("a") as fh:
+              fh.write(text)
+          PY
 
       - name: Upload verification evidence
         if: always()
