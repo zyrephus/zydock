@@ -143,6 +143,11 @@ def evaluate_preflight(
                     f"Pass --allow-personal-desktop after explicit user approval, or run in a dedicated QA/worker session."
                     + (f" ({extra})" if extra else "")
                 )
+    elif not allow_personal_desktop:
+        reasons.append(
+            "MacMode status is unavailable, so a dedicated worker/QA session could not be confirmed. "
+            "Pass --allow-personal-desktop after explicit user approval."
+        )
 
     if screen_locked is True:
         reasons.append("macOS desktop session is locked.")
@@ -269,11 +274,12 @@ def is_element_selected(element: dict[str, Any]) -> bool:
 
 
 def post_debug_notification(bundle_id: str, command: str) -> None:
+    name_js = json.dumps(f"{bundle_id}.debug")
+    cmd_js = json.dumps(command)
     script = (
         'ObjC.import("Foundation");'
-        f'$.NSDistributedNotificationCenter.defaultCenter.'
-        f'postNotificationNameObjectUserInfoDeliverImmediately('
-        f'"{bundle_id}.debug", "{command}", null, true);'
+        f"$.NSDistributedNotificationCenter.defaultCenter."
+        f"postNotificationNameObjectUserInfoDeliverImmediately({name_js}, {cmd_js}, null, true);"
     )
     proc = run_cmd(["osascript", "-l", "JavaScript", "-e", script], timeout=10)
     if proc.returncode != 0:
@@ -417,14 +423,15 @@ def launch_isolated_app(
     env = os.environ.copy()
     env["HOME"] = str(isolated_home)
     env["ZYDOCK_UI_TEST"] = "1"
-    log_file = log_path.open("w", encoding="utf-8")
-    return subprocess.Popen(
-        [str(app_path / "Contents/MacOS/zydock")],
-        env=env,
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
+    env["ZYDOCK_UI_TEST_HOME"] = str(isolated_home)
+    with log_path.open("w", encoding="utf-8") as log_file:
+        return subprocess.Popen(
+            [str(app_path / "Contents/MacOS/zydock")],
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
 
 
 def terminate_process(proc: subprocess.Popen[str] | None) -> None:
@@ -487,10 +494,6 @@ def run_scenarios(
     results: list[ScenarioResult] = []
     proc: subprocess.Popen[str] | None = None
 
-    def make_blocked_remaining(ids: list[tuple[str, str]], reason: str) -> None:
-        for sid, title in ids:
-            results.append(ScenarioResult(id=sid, title=title, status="blocked", detail=reason))
-
     try:
         delete_defaults_domain(bundle_id)
         proc = launch_isolated_app(app_path, isolated_home=isolated_home, log_path=run_dir / "app-launch-1.log")
@@ -530,27 +533,30 @@ def run_scenarios(
         try:
             post_debug_notification(bundle_id, "open")
             time.sleep(0.8)
-            open_win = wait_for_window(proc.pid, "zydock Notch", timeout=6.0)
-            if not open_win or window_height(open_win) < 100:
-                raise RuntimeError(f"Notch did not expand (window={open_win}).")
             open_shot = run_dir / "02-notch-open.png"
             open_ax = run_dir / "02-notch-open.ax.json"
             open_snap = peekaboo_see(pid=proc.pid, window_title="zydock Notch", screenshot_path=open_shot, ax_path=open_ax)
             sc2.artifacts.extend([open_shot.name, open_ax.name])
             if not find_element(open_snap, identifier="notch.settingsButton", label="Settings"):
                 raise RuntimeError("Expanded notch missing Settings button in AX tree.")
-            sc2.assertions.append(f"Notch expanded (height={window_height(open_win):.0f}pt) with controls.")
+            if not find_element(open_snap, identifier="notch.tab.home", label="Home"):
+                raise RuntimeError("Expanded notch missing Home tab in AX tree.")
+            sc2.assertions.append("Notch expanded with tab bar and Settings button visible in AX tree.")
 
             post_debug_notification(bundle_id, "close")
             time.sleep(1.0)
-            closed_win = wait_for_window(proc.pid, "zydock Notch", timeout=6.0)
-            if not closed_win or window_height(closed_win) >= 100:
-                raise RuntimeError(f"Notch did not collapse (window={closed_win}).")
             closed_shot = run_dir / "02-notch-closed.png"
             closed_ax = run_dir / "02-notch-closed.ax.json"
-            peekaboo_see(pid=proc.pid, window_title="zydock Notch", screenshot_path=closed_shot, ax_path=closed_ax)
+            closed_snap = peekaboo_see(
+                pid=proc.pid, window_title="zydock Notch", screenshot_path=closed_shot, ax_path=closed_ax
+            )
             sc2.artifacts.extend([closed_shot.name, closed_ax.name])
-            sc2.assertions.append(f"Notch collapsed (height={window_height(closed_win):.0f}pt).")
+            closed_win = wait_for_window(proc.pid, "zydock Notch", timeout=1.0)
+            if closed_win and window_height(closed_win) >= 100:
+                raise RuntimeError(f"Notch panel remained expanded (height={window_height(closed_win):.0f}pt).")
+            if closed_win is None and find_element(closed_snap, identifier="notch.content.home"):
+                raise RuntimeError("Notch content remained exposed after close.")
+            sc2.assertions.append("Notch collapsed cleanly after close command.")
             sc2.status = "pass"
             sc2.detail = "Notch expanded and collapsed cleanly."
         except Exception as exc:
@@ -613,12 +619,15 @@ def run_scenarios(
         try:
             post_debug_notification(bundle_id, "open")
             time.sleep(0.6)
+            before_shot = run_dir / "04-notch-before-settings.png"
+            before_ax = run_dir / "04-notch-before-settings.ax.json"
             notch_snap = peekaboo_see(
                 pid=proc.pid,
                 window_title="zydock Notch",
-                screenshot_path=run_dir / "04-notch-before-settings.png",
-                ax_path=run_dir / "04-notch-before-settings.ax.json",
+                screenshot_path=before_shot,
+                ax_path=before_ax,
             )
+            sc4.artifacts.extend([before_shot.name, before_ax.name])
             gear = find_element(notch_snap, identifier="notch.settingsButton", label="Settings")
             if gear and element_id(gear) and snapshot_id(notch_snap):
                 peekaboo_click(on=element_id(gear), sid=snapshot_id(notch_snap))  # type: ignore[arg-type]
@@ -640,6 +649,7 @@ def run_scenarios(
             a_shot = run_dir / "04-settings-appearance.png"
             a_ax = run_dir / "04-settings-appearance.ax.json"
             a_snap = peekaboo_see(pid=proc.pid, window_title="zydock Settings", screenshot_path=a_shot, ax_path=a_ax)
+            sc4.artifacts.extend([a_shot.name, a_ax.name])
             black_btn = find_element(a_snap, identifier="settings.appearance.surface.black", label="Solid Black")
             if not black_btn or not element_id(black_btn) or not snapshot_id(a_snap):
                 raise RuntimeError("Could not find Solid Black surface option in Appearance settings.")
@@ -661,12 +671,15 @@ def run_scenarios(
             post_debug_notification(bundle_id, "settings")
             if not wait_for_window(proc.pid, "zydock Settings", timeout=6.0):
                 raise RuntimeError("Settings window did not open after relaunch.")
+            rg_shot = run_dir / "04-settings-relaunch-general.png"
+            rg_ax = run_dir / "04-settings-relaunch-general.ax.json"
             r_snap = peekaboo_see(
                 pid=proc.pid,
                 window_title="zydock Settings",
-                screenshot_path=run_dir / "04-settings-relaunch-general.png",
-                ax_path=run_dir / "04-settings-relaunch-general.ax.json",
+                screenshot_path=rg_shot,
+                ax_path=rg_ax,
             )
+            sc4.artifacts.extend([rg_shot.name, rg_ax.name])
             r_nav = find_element(r_snap, identifier="settings.sidebar.appearance", label="Appearance")
             if r_nav and element_id(r_nav) and snapshot_id(r_snap):
                 peekaboo_click(on=element_id(r_nav), sid=snapshot_id(r_snap))  # type: ignore[arg-type]
@@ -680,16 +693,15 @@ def run_scenarios(
             black_after = find_element(after_snap, identifier="settings.appearance.surface.black", label="Solid Black")
             if not black_after:
                 raise RuntimeError("Solid Black control missing after relaunch.")
-            sc4.assertions.append("Verified notchBackground='black' persisted after relaunch.")
+            if not is_element_selected(black_after):
+                raise RuntimeError("Solid Black control was not marked selected in AX tree after relaunch.")
+            sc4.assertions.append("Verified notchBackground='black' persisted and remained selected after relaunch.")
             sc4.status = "pass"
             sc4.detail = "Settings persisted across app relaunch without re-showing onboarding."
         except Exception as exc:
             sc4.detail = str(exc)
         sc4.duration_seconds = time.monotonic() - t0
         results.append(sc4)
-    except Exception as exc:
-        make_blocked_remaining([], str(exc))
-        raise
     finally:
         terminate_process(proc)
         delete_defaults_domain(bundle_id)
@@ -768,6 +780,11 @@ def main(argv: list[str] | None = None) -> int:
                 isolated_home=isolated_home,
                 run_dir=run_dir,
             )
+        except Exception as exc:
+            scenarios = [
+                ScenarioResult(id=sid, title=title, status="fail", detail=f"Runner setup failed: {exc}")
+                for sid, title in scenario_defs
+            ]
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,6 +60,17 @@ class UISmokePreflightTests(unittest.TestCase):
             permissions_payload=sample_permissions(),
             ioreg_locked=False,
             macmode_payload=sample_macmode(effective="personal", availability="unavailable"),
+            allow_personal_desktop=False,
+        )
+        self.assertEqual(res.status, "blocked")
+        self.assertTrue(any("--allow-personal-desktop" in r for r in res.reasons))
+
+    def test_blocked_when_macmode_missing_without_explicit_approval(self) -> None:
+        res = ui_smoke.evaluate_preflight(
+            peekaboo_version="Peekaboo 4.11.1",
+            permissions_payload=sample_permissions(),
+            ioreg_locked=False,
+            macmode_payload=None,
             allow_personal_desktop=False,
         )
         self.assertEqual(res.status, "blocked")

@@ -108,6 +108,7 @@ if [[ "$mode" == verify ]]; then
     run_step "bundle-$configuration" check_bundle "$configuration"
   done
   run_step test-agents make --no-print-directory test-agents
+  run_step ui-smoke-unit env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py' -v
 fi
 
 run_step xctest "${xcode[@]}" -configuration Debug -parallel-testing-enabled NO \

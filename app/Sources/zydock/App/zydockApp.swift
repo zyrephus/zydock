@@ -30,9 +30,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             #endif
         }()
 
-        AgentIntegrations.shared.prepareForLaunch()
-        HookServer.shared.setTrackingEnabled(ModuleRegistry.shared.isEnabled(ClaudeCodeModule().id))
         if !isUITest {
+            AgentIntegrations.shared.prepareForLaunch()
+            HookServer.shared.setTrackingEnabled(ModuleRegistry.shared.isEnabled(ClaudeCodeModule().id))
             HookServer.shared.start()
         }
 

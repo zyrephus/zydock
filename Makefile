@@ -31,10 +31,10 @@ verify:
 	VERIFY_OUT_DIR="$(VERIFY_OUT_DIR)" ./scripts/verify.sh verify
 
 ui-smoke-preflight:
-	python3 ./scripts/ui-smoke.py --preflight-only --out-dir "$(UI_SMOKE_OUT_DIR)"
+	PYTHONDONTWRITEBYTECODE=1 python3 ./scripts/ui-smoke.py --preflight-only --out-dir "$(UI_SMOKE_OUT_DIR)"
 
 ui-smoke:
-	python3 ./scripts/ui-smoke.py --out-dir "$(UI_SMOKE_OUT_DIR)"
+	PYTHONDONTWRITEBYTECODE=1 python3 ./scripts/ui-smoke.py --out-dir "$(UI_SMOKE_OUT_DIR)"
 
 test-agents:
 	@set -e; test_dir=$$(mktemp -d); trap 'test ! -f "$$test_dir/checks" || unlink "$$test_dir/checks"; rmdir "$$test_dir"' EXIT; \
