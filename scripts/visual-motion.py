@@ -44,8 +44,8 @@ ui_smoke = _load_ui_smoke()
 
 def composited_region_for_notch(expanded_rect: visual_diff.Rect, *, pad: int = 16) -> str:
     """Build an integer x,y,width,height screen region enclosing the expanded notch + glass overhang."""
-    x = max(0, int(round(expanded_rect.x)) - pad)
-    y = max(0, int(round(expanded_rect.y)))
+    x = int(round(expanded_rect.x)) - pad
+    y = int(round(expanded_rect.y))
     w = int(round(expanded_rect.width)) + pad * 2
     h = int(round(expanded_rect.height)) + pad
     return f"{x},{y},{w},{h}"
@@ -134,29 +134,28 @@ def maybe_compare_baseline(
     assertions: list[str],
     artifacts: list[str],
 ) -> None:
+    if baseline_dir is not None:
+        baseline_png = baseline_dir / name
+        if not baseline_png.is_file():
+            assertions.append(f"No baseline found for {name} (skipped pixel diff).")
+        else:
+            diff_png = run_dir / f"diff-{name}"
+            diff = visual_diff.compare_images(baseline_png, candidate_png, diff_output_path=diff_png)
+            if diff.diff_image:
+                artifacts.append(diff.diff_image)
+            if not diff.dimensions_match:
+                raise RuntimeError(f"Baseline dimension mismatch for {name}: {diff.error}")
+            if diff.ssim is None:
+                raise RuntimeError(f"Baseline SSIM unavailable for {name}: {diff.error}")
+            if diff.ssim < ssim_threshold:
+                raise RuntimeError(
+                    f"Baseline visual regression for {name}: SSIM={diff.ssim:.4f} < threshold={ssim_threshold:.4f} (see {diff.diff_image})."
+                )
+            assertions.append(f"Baseline match for {name}: SSIM={diff.ssim:.4f} >= {ssim_threshold:.4f}.")
+
     if save_baseline_dir is not None:
         save_baseline_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(candidate_png, save_baseline_dir / name)
-
-    if baseline_dir is None:
-        return
-    baseline_png = baseline_dir / name
-    if not baseline_png.is_file():
-        assertions.append(f"No baseline found for {name} (skipped pixel diff).")
-        return
-    diff_png = run_dir / f"diff-{name}"
-    diff = visual_diff.compare_images(baseline_png, candidate_png, diff_output_path=diff_png)
-    if diff.diff_image:
-        artifacts.append(diff.diff_image)
-    if not diff.dimensions_match:
-        raise RuntimeError(f"Baseline dimension mismatch for {name}: {diff.error}")
-    if diff.ssim is None:
-        raise RuntimeError(f"Baseline SSIM unavailable for {name}: {diff.error}")
-    if diff.ssim < ssim_threshold:
-        raise RuntimeError(
-            f"Baseline visual regression for {name}: SSIM={diff.ssim:.4f} < threshold={ssim_threshold:.4f} (see {diff.diff_image})."
-        )
-    assertions.append(f"Baseline match for {name}: SSIM={diff.ssim:.4f} >= {ssim_threshold:.4f}.")
 
 
 def format_summary_markdown(report: dict[str, Any]) -> str:
@@ -395,6 +394,7 @@ def run_scenarios(
             title="Animation Lab open and close motion verification",
             status="fail",
         )
+        cap_proc = None
         try:
             if notch_region is None:
                 raise RuntimeError("Skipped because expanded notch region could not be determined.")
@@ -461,6 +461,7 @@ def run_scenarios(
         except Exception as exc:
             sc3.detail = str(exc)
         finally:
+            ui_smoke.terminate_process(cap_proc)
             try:
                 ui_smoke.post_debug_notification(bundle_id, "lab:end")
             except Exception:
@@ -475,10 +476,12 @@ def run_scenarios(
             title="Animation Lab reopen-while-closing motion verification",
             status="fail",
         )
+        cap_proc = None
         try:
             if notch_region is None:
                 raise RuntimeError("Skipped because expanded notch region could not be determined.")
-            time.sleep(0.4)
+            ui_smoke.post_debug_notification(bundle_id, "close")
+            time.sleep(0.8)
 
             clip_path = run_dir / "04-anim-reopen.mp4"
             live_dir = run_dir / "04-anim-reopen-frames"
@@ -507,9 +510,7 @@ def run_scenarios(
             sc4.artifacts.append(sheet_path.name)
 
             f_start = visual_diff.extract_video_frame(clip_path, 0.05, run_dir / "04-anim-reopen-start.png")
-            f_end = visual_diff.extract_video_frame(
-                clip_path, max(0.3, vinfo.duration_seconds - 0.15), run_dir / "04-anim-reopen-end.png"
-            )
+            f_end = visual_diff.extract_last_video_frame(clip_path, run_dir / "04-anim-reopen-end.png")
             motion_diff = visual_diff.compare_images(f_start, f_end)
             if motion_diff.ssim is None or motion_diff.ssim >= 0.995:
                 raise RuntimeError(
@@ -542,6 +543,7 @@ def run_scenarios(
         except Exception as exc:
             sc4.detail = str(exc)
         finally:
+            ui_smoke.terminate_process(cap_proc)
             try:
                 ui_smoke.post_debug_notification(bundle_id, "lab:end")
             except Exception:

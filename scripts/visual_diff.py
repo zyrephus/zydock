@@ -253,7 +253,7 @@ def video_metadata(video_path: Path) -> VideoInfo:
 
 
 def extract_video_frame(video_path: Path, timestamp_seconds: float, output_path: Path) -> Path:
-    """Extract a single PNG frame at the given timestamp (clamped by ffmpeg)."""
+    """Extract a single PNG frame near the given timestamp."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg is not installed.")
@@ -278,6 +278,37 @@ def extract_video_frame(video_path: Path, timestamp_seconds: float, output_path:
     )
     if proc.returncode != 0 or not output_path.is_file():
         raise RuntimeError(f"Failed to extract frame at {timestamp_seconds:.2f}s: {proc.stderr.strip()}")
+    return output_path
+
+
+def extract_last_video_frame(video_path: Path, output_path: Path) -> Path:
+    """Extract the final decoded frame of a (potentially VFR) video clip."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is not installed.")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-v",
+            "error",
+            "-sseof",
+            "-1.0",
+            "-i",
+            str(video_path),
+            "-update",
+            "1",
+            "-vsync",
+            "0",
+            str(output_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if proc.returncode != 0 or not output_path.is_file():
+        raise RuntimeError(f"Failed to extract final frame from {video_path}: {proc.stderr.strip()}")
     return output_path
 
 

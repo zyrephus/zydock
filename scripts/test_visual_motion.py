@@ -115,6 +115,9 @@ class VisualDiffTests(unittest.TestCase):
             w, h = visual_diff.png_dimensions(sheet)
             self.assertGreater(w, 160)
             self.assertGreater(h, 90)
+            last_frame = Path(tmp) / "last.png"
+            visual_diff.extract_last_video_frame(clip, last_frame)
+            self.assertEqual(visual_diff.png_dimensions(last_frame), (160, 90))
 
 
 class LayoutGeometryTests(unittest.TestCase):
