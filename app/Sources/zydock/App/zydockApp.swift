@@ -22,9 +22,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // exist. The only hotkey is the user-configurable toggle.
         NSApp.mainMenu = NSMenu()
 
-        AgentIntegrations.shared.prepareForLaunch()
-        HookServer.shared.setTrackingEnabled(ModuleRegistry.shared.isEnabled(ClaudeCodeModule().id))
-        HookServer.shared.start()
+        let isUITest: Bool = {
+            #if DEBUG
+            return Foundation.ProcessInfo.processInfo.environment["ZYDOCK_UI_TEST"] == "1"
+            #else
+            return false
+            #endif
+        }()
+
+        if !isUITest {
+            AgentIntegrations.shared.prepareForLaunch()
+            HookServer.shared.setTrackingEnabled(ModuleRegistry.shared.isEnabled(ClaudeCodeModule().id))
+            HookServer.shared.start()
+        }
 
         notchWindow = NotchWindow()
         notchWindow?.show()
@@ -32,10 +42,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AnimationLabWindowController.shared.notch = notchWindow
         #endif
 
-        HotkeyManager.shared.onTrigger = { [weak self] in
-            self?.notchWindow?.togglePinned()
+        if !isUITest {
+            HotkeyManager.shared.onTrigger = { [weak self] in
+                self?.notchWindow?.togglePinned()
+            }
+            HotkeyManager.shared.start()
         }
-        HotkeyManager.shared.start()
 
         if !OnboardingState.hasCompleted {
             DispatchQueue.main.async {

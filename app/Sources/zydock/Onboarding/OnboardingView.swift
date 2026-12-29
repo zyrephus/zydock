@@ -89,6 +89,7 @@ struct OnboardingView: View {
                     Text("Welcome to zydock")
                         .font(.system(size: 23, weight: .semibold))
                         .foregroundStyle(ZydockChrome.primaryText)
+                        .accessibilityIdentifier("onboarding.welcomeTitle")
                     Text("Finally, a reason for the notch.")
                         .font(.system(size: 13.5))
                         .foregroundStyle(ZydockChrome.secondaryText)
@@ -363,6 +364,7 @@ struct OnboardingView: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(ZydockChrome.secondaryText)
+                .accessibilityIdentifier("onboarding.skip")
             } else {
                 Button("Back") {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
@@ -370,6 +372,7 @@ struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(ZydockActionButtonStyle())
+                .accessibilityIdentifier("onboarding.back")
             }
 
             Spacer()
@@ -393,11 +396,13 @@ struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(ZydockActionButtonStyle(prominent: true))
+                .accessibilityIdentifier("onboarding.continue")
             } else {
                 Button("Start using zydock") {
                     onComplete()
                 }
                 .buttonStyle(ZydockActionButtonStyle(prominent: true))
+                .accessibilityIdentifier("onboarding.finish")
             }
         }
     }

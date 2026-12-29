@@ -25,6 +25,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         let host = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: host)
         window.title = "Welcome to zydock"
+        window.setAccessibilityIdentifier("onboarding.window")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.styleMask = [.titled, .closable, .fullSizeContentView]

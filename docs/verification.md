@@ -68,6 +68,27 @@ the applicable storage policy.
 [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 [Runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing)
 
+## Native macOS UI smoke tests (P2)
+
+Run on an unlocked Mac with Peekaboo installed and Screen Recording +
+Accessibility granted:
+
+- `make ui-smoke-preflight` checks MacMode, screen lock state, and Peekaboo
+  permissions without launching the app or touching the desktop.
+- `make ui-smoke` runs the full smoke suite (`scripts/ui-smoke.py`) against an
+  isolated Debug build (`com.wilson.zydock.uismoke`), isolated `UserDefaults`,
+  and a temporary `HOME` directory with deterministic fixtures.
+
+By default, `scripts/ui-smoke.py` reports **blocked** (exit code `3`) if the
+screen is locked, required Peekaboo permissions are missing, or MacMode is in
+`personal` mode / worker execution is unavailable. Pass
+`--allow-personal-desktop` only after explicit user approval to interact with a
+personal desktop session.
+
+Each run writes `preflight.json`, `results.json`, `summary.md`, `manifest.txt`,
+screenshots (`.png`), and accessibility snapshots (`.ax.json`) tied to the
+tested Git commit under `UI_SMOKE_OUT_DIR` (default `.verify/ui-smoke`).
+
 ## Reuse in other repositories
 
 Keep one repo-owned verification command and have CI invoke it directly. Adapt
