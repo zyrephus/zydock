@@ -89,6 +89,32 @@ Each run writes `preflight.json`, `results.json`, `summary.md`, `manifest.txt`,
 screenshots (`.png`), and accessibility snapshots (`.ax.json`) tied to the
 tested Git commit under `UI_SMOKE_OUT_DIR` (default `.verify/ui-smoke`).
 
+## Visual and motion regressions (P3)
+
+Run on an unlocked Mac with Peekaboo, `ffmpeg`, and `ffprobe` installed and
+Screen Recording + Accessibility granted:
+
+- `make visual-motion-preflight` checks MacMode, screen lock state, Peekaboo
+  permissions, and `ffmpeg`/`ffprobe` availability without launching the app.
+- `make visual-motion` runs `scripts/visual-motion.py` against an isolated Debug
+  build (`com.wilson.zydock.uismoke`), covering:
+  1. **Layout geometry (`layout_geometry`):** collapsed/expanded notch bounds,
+     AX containment, top-bar horizontal tab ordering, and non-overlap checks.
+  2. **Liquid Glass rendering (`liquid_glass_rendering`):** composited screen-area
+     captures (`peekaboo see --mode area`) comparing Solid Black vs Liquid Glass
+     over the exact notch region, verifying distinct composited output and
+     generating a 3-panel comparison image (`02-glass-vs-black-comparison.png`).
+  3. **Animation Lab motion (`animation_open_close`, `animation_reopen_during_close`):**
+     drives `#if DEBUG` Animation Lab presets (`lab:openClose`, `lab:reopen`),
+     records composited MP4 clips via `peekaboo capture live`, builds contact
+     sheets, verifies frame-to-frame motion via `scripts/visual_diff.py`, and
+     asserts final settled geometry and AX cleanliness.
+
+Pass `--save-baseline <dir>` to capture settled baseline PNGs and
+`--baseline-dir <dir> --ssim-threshold 0.97` to enforce SSIM pixel-regression
+checks with side-by-side amplified diff images. The same MacMode and
+`--allow-personal-desktop` safeguards as P2 apply.
+
 ## Reuse in other repositories
 
 Keep one repo-owned verification command and have CI invoke it directly. Adapt

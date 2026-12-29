@@ -137,6 +137,28 @@ final class NotchWindow {
             forName: debugNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let self, let command = note.object as? String else { return }
+            switch command {
+            case "lab:end":
+                self.endAnimationLab()
+                return
+            case "lab:openClose":
+                self.triggerDebugLabPreset(.openClose)
+                return
+            case "lab:switchTabs":
+                self.triggerDebugLabPreset(.switchTabs)
+                return
+            case "lab:reopen":
+                self.triggerDebugLabPreset(.reopen)
+                return
+            case "surface:black":
+                UserDefaults.standard.set(NotchBackground.black.rawValue, forKey: NotchBackground.key)
+                return
+            case "surface:liquidGlass":
+                UserDefaults.standard.set(NotchBackground.liquidGlass.rawValue, forKey: NotchBackground.key)
+                return
+            default:
+                break
+            }
             guard self.state.labMode == nil else { return }
             switch command {
             case "toggle":
@@ -636,6 +658,18 @@ extension NotchWindow {
         unregisterTabHotkeys()
         resetAnimationLab(at: .topCenter, timing: NotchTiming(), useMouse: false)
         return animationLabPlacement
+    }
+
+    func triggerDebugLabPreset(_ preset: AnimationLabPreset) {
+        if labSnapshot == nil {
+            _ = beginAnimationLab()
+        }
+        replayAnimationLab(
+            preset,
+            start: .topCenter,
+            end: AnimationLabPosition(x: 0.78, y: 0.42),
+            timing: NotchTiming()
+        )
     }
 
     func endAnimationLab() {
