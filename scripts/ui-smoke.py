@@ -32,6 +32,7 @@ class PreflightResult:
     status: str  # "ready" | "blocked"
     reasons: list[str] = field(default_factory=list)
     peekaboo_version: str | None = None
+    bridge_socket: str | None = None
     permissions: dict[str, bool] = field(default_factory=dict)
     screen_locked: bool | None = None
     macmode: dict[str, Any] = field(default_factory=dict)
@@ -164,16 +165,48 @@ def evaluate_preflight(
     )
 
 
-def collect_preflight(*, allow_personal_desktop: bool) -> PreflightResult:
+def parse_bridge_socket(output: str) -> str | None:
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Socket:"):
+            candidate = stripped.split(":", 1)[1].strip()
+            if candidate:
+                return candidate
+    return None
+
+
+def resolve_bridge_socket(explicit: str | None) -> str | None:
+    if explicit:
+        return explicit
+    if not shutil.which("peekaboo"):
+        return None
+    proc = run_cmd(["peekaboo", "daemon", "status"], timeout=10)
+    if proc.returncode == 0:
+        sock = parse_bridge_socket(proc.stdout)
+        if sock and Path(sock).exists():
+            return sock
+    return None
+
+
+def peekaboo_cmd(subargs: list[str], *, bridge_socket: str | None) -> list[str]:
+    cmd = ["peekaboo", *subargs]
+    if bridge_socket:
+        cmd.extend(["--bridge-socket", bridge_socket])
+    return cmd
+
+
+def collect_preflight(*, allow_personal_desktop: bool, bridge_socket: str | None = None) -> PreflightResult:
     pb_ver: str | None = None
     if shutil.which("peekaboo"):
         proc = run_cmd(["peekaboo", "--version"], timeout=10)
         if proc.returncode == 0:
             pb_ver = proc.stdout.strip()
 
+    resolved_socket = resolve_bridge_socket(bridge_socket) if pb_ver else None
+
     perms_payload: dict[str, Any] | None = None
     if pb_ver:
-        proc = run_cmd(["peekaboo", "permissions", "--json"], timeout=15)
+        proc = run_cmd(peekaboo_cmd(["permissions", "--json"], bridge_socket=resolved_socket), timeout=15)
         if proc.returncode == 0:
             try:
                 perms_payload = json.loads(proc.stdout)
@@ -194,13 +227,15 @@ def collect_preflight(*, allow_personal_desktop: bool) -> PreflightResult:
             except json.JSONDecodeError:
                 macmode_payload = None
 
-    return evaluate_preflight(
+    res = evaluate_preflight(
         peekaboo_version=pb_ver,
         permissions_payload=perms_payload,
         ioreg_locked=ioreg_locked,
         macmode_payload=macmode_payload,
         allow_personal_desktop=allow_personal_desktop,
     )
+    res.bridge_socket = resolved_socket
+    return res
 
 
 def extract_elements(snapshot_payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -274,14 +309,15 @@ def is_element_selected(element: dict[str, Any]) -> bool:
 
 
 def post_debug_notification(bundle_id: str, command: str) -> None:
-    name_js = json.dumps(f"{bundle_id}.debug")
-    cmd_js = json.dumps(command)
-    script = (
-        'ObjC.import("Foundation");'
-        f"$.NSDistributedNotificationCenter.defaultCenter."
-        f"postNotificationNameObjectUserInfoDeliverImmediately({name_js}, {cmd_js}, null, true);"
+    code = (
+        "import Foundation; "
+        "DistributedNotificationCenter.default().postNotificationName("
+        "Notification.Name(CommandLine.arguments[1]), "
+        "object: CommandLine.arguments[2], "
+        "userInfo: nil, "
+        "deliverImmediately: true)"
     )
-    proc = run_cmd(["osascript", "-l", "JavaScript", "-e", script], timeout=10)
+    proc = run_cmd(["swift", "-e", code, f"{bundle_id}.debug", command], timeout=15)
     if proc.returncode != 0:
         raise RuntimeError(f"Failed to post debug notification '{command}': {proc.stderr.strip()}")
 
@@ -297,24 +333,52 @@ def delete_defaults_domain(bundle_id: str) -> None:
     run_cmd(["defaults", "delete", bundle_id], timeout=10)
 
 
+def snapshot_target_height(snapshot_payload: dict[str, Any]) -> float | None:
+    data = snapshot_payload.get("data", snapshot_payload)
+    bounds = data.get("observation", {}).get("target", {}).get("bounds")
+    if isinstance(bounds, list) and len(bounds) == 2 and isinstance(bounds[1], list) and len(bounds[1]) == 2:
+        try:
+            return float(bounds[1][1])
+        except (TypeError, ValueError):
+            pass
+    delivered = data.get("coordinate_context", {}).get("delivered_image_size")
+    if isinstance(delivered, list) and len(delivered) == 2:
+        try:
+            return float(delivered[1])
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def window_title_of(win: dict[str, Any]) -> str:
+    for key in ("window_title", "title"):
+        val = win.get(key)
+        if isinstance(val, str) and val:
+            return val
+    return ""
+
+
 def peekaboo_see(
     *,
     pid: int,
     window_title: str,
     screenshot_path: Path,
     ax_path: Path,
+    bridge_socket: str | None = None,
 ) -> dict[str, Any]:
-    cmd = [
-        "peekaboo",
-        "see",
-        "--pid",
-        str(pid),
-        "--window-title",
-        window_title,
-        "--path",
-        str(screenshot_path),
-        "--json",
-    ]
+    cmd = peekaboo_cmd(
+        [
+            "see",
+            "--pid",
+            str(pid),
+            "--window-title",
+            window_title,
+            "--path",
+            str(screenshot_path),
+            "--json",
+        ],
+        bridge_socket=bridge_socket,
+    )
     proc = run_cmd(cmd, timeout=30)
     ax_path.write_text(proc.stdout or proc.stderr, encoding="utf-8")
     if proc.returncode != 0:
@@ -325,16 +389,19 @@ def peekaboo_see(
     return payload
 
 
-def peekaboo_click(*, on: str, sid: str) -> dict[str, Any]:
-    cmd = ["peekaboo", "click", "--on", on, "--snapshot", sid, "--json"]
+def peekaboo_click(*, on: str, sid: str, bridge_socket: str | None = None) -> dict[str, Any]:
+    cmd = peekaboo_cmd(["click", "--on", on, "--snapshot", sid, "--json"], bridge_socket=bridge_socket)
     proc = run_cmd(cmd, timeout=20)
     if proc.returncode != 0:
         raise RuntimeError(f"peekaboo click failed ({proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
     return json.loads(proc.stdout)
 
 
-def peekaboo_window_list(pid: int) -> list[dict[str, Any]]:
-    proc = run_cmd(["peekaboo", "window", "list", "--pid", str(pid), "--json"], timeout=15)
+def peekaboo_window_list(pid: int, *, bridge_socket: str | None = None) -> list[dict[str, Any]]:
+    proc = run_cmd(
+        peekaboo_cmd(["window", "list", "--pid", str(pid), "--json"], bridge_socket=bridge_socket),
+        timeout=15,
+    )
     if proc.returncode != 0:
         return []
     try:
@@ -346,20 +413,52 @@ def peekaboo_window_list(pid: int) -> list[dict[str, Any]]:
     return windows if isinstance(windows, list) else []
 
 
-def wait_for_window(pid: int, title: str, timeout: float = 10.0) -> dict[str, Any] | None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        for win in peekaboo_window_list(pid):
-            if str(win.get("title", "")) == title:
-                return win
-        time.sleep(0.25)
+def window_bounds_of(win: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    bounds = win.get("bounds") or win.get("frame")
+    if isinstance(bounds, dict):
+        try:
+            return (
+                float(bounds.get("x", 0)),
+                float(bounds.get("y", 0)),
+                float(bounds.get("width", bounds.get("w", 0))),
+                float(bounds.get("height", bounds.get("h", 0))),
+            )
+        except (TypeError, ValueError):
+            return None
     return None
 
 
-def wait_for_window_gone(pid: int, title: str, timeout: float = 6.0) -> bool:
+def wait_for_window(
+    pid: int, title: str, timeout: float = 10.0, *, bridge_socket: str | None = None
+) -> dict[str, Any] | None:
+    deadline = time.monotonic() + timeout
+    last_bounds: tuple[float, float, float, float] | None = None
+    last_win: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        match = None
+        for win in peekaboo_window_list(pid, bridge_socket=bridge_socket):
+            if window_title_of(win) == title:
+                match = win
+                break
+        if match is not None:
+            bounds = window_bounds_of(match)
+            if bounds is None or (last_win is not None and bounds == last_bounds):
+                return match
+            last_win = match
+            last_bounds = bounds
+        else:
+            last_win = None
+            last_bounds = None
+        time.sleep(0.25)
+    return last_win
+
+
+def wait_for_window_gone(
+    pid: int, title: str, timeout: float = 6.0, *, bridge_socket: str | None = None
+) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not any(str(w.get("title", "")) == title for w in peekaboo_window_list(pid)):
+        if not any(window_title_of(w) == title for w in peekaboo_window_list(pid, bridge_socket=bridge_socket)):
             return True
         time.sleep(0.25)
     return False
@@ -478,7 +577,7 @@ def format_summary_markdown(report: dict[str, Any]) -> str:
 
     lines.extend(["", "### Scenarios", "", "| Scenario | Status | Time | Detail |", "| --- | --- | ---: | --- |"])
     for sc in report["scenarios"]:
-        detail = (sc.get("detail") or "").replace("|", "\\|")
+        detail = " ".join((sc.get("detail") or "").split()).replace("|", "\\|")
         lines.append(f"| `{sc['id']}` | {sc['status']} | {sc['duration_seconds']:.1f}s | {detail} |")
     lines.append("")
     return "\n".join(lines)
@@ -490,6 +589,7 @@ def run_scenarios(
     bundle_id: str,
     isolated_home: Path,
     run_dir: Path,
+    bridge_socket: str | None = None,
 ) -> list[ScenarioResult]:
     results: list[ScenarioResult] = []
     proc: subprocess.Popen[str] | None = None
@@ -503,19 +603,25 @@ def run_scenarios(
         t0 = time.monotonic()
         sc1 = ScenarioResult(id="onboarding_skip", title="First-launch onboarding and Skip", status="fail")
         try:
-            win = wait_for_window(proc.pid, "Welcome to zydock", timeout=10.0)
+            win = wait_for_window(proc.pid, "Welcome to zydock", timeout=10.0, bridge_socket=bridge_socket)
             if not win:
                 raise RuntimeError("Onboarding window 'Welcome to zydock' did not appear on first launch.")
             shot = run_dir / "01-onboarding-initial.png"
             ax = run_dir / "01-onboarding-initial.ax.json"
-            snap = peekaboo_see(pid=proc.pid, window_title="Welcome to zydock", screenshot_path=shot, ax_path=ax)
+            snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="Welcome to zydock",
+                screenshot_path=shot,
+                ax_path=ax,
+                bridge_socket=bridge_socket,
+            )
             sc1.artifacts.extend([shot.name, ax.name])
             skip_el = find_element(snap, identifier="onboarding.skip", label="Skip")
             if not skip_el or not element_id(skip_el) or not snapshot_id(snap):
                 raise RuntimeError("Could not locate 'onboarding.skip' / 'Skip' button in AX snapshot.")
             sc1.assertions.append("Onboarding window displayed with Skip button.")
-            peekaboo_click(on=element_id(skip_el), sid=snapshot_id(snap))  # type: ignore[arg-type]
-            if not wait_for_window_gone(proc.pid, "Welcome to zydock", timeout=6.0):
+            peekaboo_click(on=element_id(skip_el), sid=snapshot_id(snap), bridge_socket=bridge_socket)  # type: ignore[arg-type]
+            if not wait_for_window_gone(proc.pid, "Welcome to zydock", timeout=6.0, bridge_socket=bridge_socket):
                 raise RuntimeError("Onboarding window remained visible after clicking Skip.")
             if read_default(bundle_id, "hasCompletedOnboarding") != "1":
                 raise RuntimeError("hasCompletedOnboarding was not persisted as 1 after Skip.")
@@ -535,30 +641,56 @@ def run_scenarios(
             time.sleep(0.8)
             open_shot = run_dir / "02-notch-open.png"
             open_ax = run_dir / "02-notch-open.ax.json"
-            open_snap = peekaboo_see(pid=proc.pid, window_title="zydock Notch", screenshot_path=open_shot, ax_path=open_ax)
+            open_snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="zydock Notch",
+                screenshot_path=open_shot,
+                ax_path=open_ax,
+                bridge_socket=bridge_socket,
+            )
             sc2.artifacts.extend([open_shot.name, open_ax.name])
+            open_h = snapshot_target_height(open_snap)
+            if open_h is not None and open_h < 100:
+                raise RuntimeError(f"Notch panel did not expand (height={open_h:.0f}pt).")
             if not find_element(open_snap, identifier="notch.settingsButton", label="Settings"):
                 raise RuntimeError("Expanded notch missing Settings button in AX tree.")
             if not find_element(open_snap, identifier="notch.tab.home", label="Home"):
                 raise RuntimeError("Expanded notch missing Home tab in AX tree.")
-            sc2.assertions.append("Notch expanded with tab bar and Settings button visible in AX tree.")
+            sc2.assertions.append(
+                f"Notch expanded (height={open_h:.0f}pt) with tab bar and Settings button visible in AX tree."
+                if open_h is not None
+                else "Notch expanded with tab bar and Settings button visible in AX tree."
+            )
 
             post_debug_notification(bundle_id, "close")
             time.sleep(1.0)
             closed_shot = run_dir / "02-notch-closed.png"
             closed_ax = run_dir / "02-notch-closed.ax.json"
             closed_snap = peekaboo_see(
-                pid=proc.pid, window_title="zydock Notch", screenshot_path=closed_shot, ax_path=closed_ax
+                pid=proc.pid,
+                window_title="zydock Notch",
+                screenshot_path=closed_shot,
+                ax_path=closed_ax,
+                bridge_socket=bridge_socket,
             )
             sc2.artifacts.extend([closed_shot.name, closed_ax.name])
-            closed_win = wait_for_window(proc.pid, "zydock Notch", timeout=1.0)
-            if closed_win and window_height(closed_win) >= 100:
-                raise RuntimeError(f"Notch panel remained expanded (height={window_height(closed_win):.0f}pt).")
-            if closed_win is None and find_element(closed_snap, identifier="notch.content.home"):
-                raise RuntimeError("Notch content remained exposed after close.")
-            sc2.assertions.append("Notch collapsed cleanly after close command.")
+            closed_h = snapshot_target_height(closed_snap)
+            if closed_h is not None and closed_h >= 60:
+                raise RuntimeError(f"Notch panel remained expanded after close (height={closed_h:.0f}pt).")
+            leaked = [
+                ident
+                for ident in ("notch.settingsButton", "notch.tab.home", "notch.content.home")
+                if find_element(closed_snap, identifier=ident) is not None
+            ]
+            if leaked:
+                raise RuntimeError(f"Collapsed notch leaked expanded AX elements: {', '.join(leaked)}.")
+            sc2.assertions.append(
+                f"Notch collapsed cleanly (height={closed_h:.0f}pt) with no expanded AX elements exposed."
+                if closed_h is not None
+                else "Notch collapsed cleanly with no expanded AX elements exposed."
+            )
             sc2.status = "pass"
-            sc2.detail = "Notch expanded and collapsed cleanly."
+            sc2.detail = "Notch expanded and collapsed cleanly with collapsed AX hidden."
         except Exception as exc:
             sc2.detail = str(exc)
         sc2.duration_seconds = time.monotonic() - t0
@@ -572,17 +704,29 @@ def run_scenarios(
             time.sleep(0.8)
             home_shot = run_dir / "03-tab-home.png"
             home_ax = run_dir / "03-tab-home.ax.json"
-            home_snap = peekaboo_see(pid=proc.pid, window_title="zydock Notch", screenshot_path=home_shot, ax_path=home_ax)
+            home_snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="zydock Notch",
+                screenshot_path=home_shot,
+                ax_path=home_ax,
+                bridge_socket=bridge_socket,
+            )
             sc3.artifacts.extend([home_shot.name, home_ax.name])
             tray_tab = find_element(home_snap, identifier="notch.tab.tray", label="Tray")
             if not tray_tab or not element_id(tray_tab) or not snapshot_id(home_snap):
                 raise RuntimeError("Could not locate 'notch.tab.tray' / 'Tray' tab in AX tree.")
-            peekaboo_click(on=element_id(tray_tab), sid=snapshot_id(home_snap))  # type: ignore[arg-type]
+            peekaboo_click(on=element_id(tray_tab), sid=snapshot_id(home_snap), bridge_socket=bridge_socket)  # type: ignore[arg-type]
             time.sleep(0.6)
 
             tray_shot = run_dir / "03-tab-tray.png"
             tray_ax = run_dir / "03-tab-tray.ax.json"
-            tray_snap = peekaboo_see(pid=proc.pid, window_title="zydock Notch", screenshot_path=tray_shot, ax_path=tray_ax)
+            tray_snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="zydock Notch",
+                screenshot_path=tray_shot,
+                ax_path=tray_ax,
+                bridge_socket=bridge_socket,
+            )
             sc3.artifacts.extend([tray_shot.name, tray_ax.name])
             tray_after = find_element(tray_snap, identifier="notch.tab.tray", label="Tray")
             if not tray_after or not (
@@ -594,11 +738,17 @@ def run_scenarios(
             home_tab = find_element(tray_snap, identifier="notch.tab.home", label="Home")
             if not home_tab or not element_id(home_tab) or not snapshot_id(tray_snap):
                 raise RuntimeError("Could not locate 'notch.tab.home' / 'Home' tab to switch back.")
-            peekaboo_click(on=element_id(home_tab), sid=snapshot_id(tray_snap))  # type: ignore[arg-type]
+            peekaboo_click(on=element_id(home_tab), sid=snapshot_id(tray_snap), bridge_socket=bridge_socket)  # type: ignore[arg-type]
             time.sleep(0.6)
             back_shot = run_dir / "03-tab-home-return.png"
             back_ax = run_dir / "03-tab-home-return.ax.json"
-            back_snap = peekaboo_see(pid=proc.pid, window_title="zydock Notch", screenshot_path=back_shot, ax_path=back_ax)
+            back_snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="zydock Notch",
+                screenshot_path=back_shot,
+                ax_path=back_ax,
+                bridge_socket=bridge_socket,
+            )
             sc3.artifacts.extend([back_shot.name, back_ax.name])
             home_after = find_element(back_snap, identifier="notch.tab.home", label="Home")
             if not home_after or not (
@@ -626,34 +776,47 @@ def run_scenarios(
                 window_title="zydock Notch",
                 screenshot_path=before_shot,
                 ax_path=before_ax,
+                bridge_socket=bridge_socket,
             )
             sc4.artifacts.extend([before_shot.name, before_ax.name])
             gear = find_element(notch_snap, identifier="notch.settingsButton", label="Settings")
             if gear and element_id(gear) and snapshot_id(notch_snap):
-                peekaboo_click(on=element_id(gear), sid=snapshot_id(notch_snap))  # type: ignore[arg-type]
+                peekaboo_click(on=element_id(gear), sid=snapshot_id(notch_snap), bridge_socket=bridge_socket)  # type: ignore[arg-type]
             else:
                 post_debug_notification(bundle_id, "settings")
-            if not wait_for_window(proc.pid, "zydock Settings", timeout=6.0):
+            if not wait_for_window(proc.pid, "zydock Settings", timeout=6.0, bridge_socket=bridge_socket):
                 raise RuntimeError("Settings window did not open.")
             s_shot = run_dir / "04-settings-general.png"
             s_ax = run_dir / "04-settings-general.ax.json"
-            s_snap = peekaboo_see(pid=proc.pid, window_title="zydock Settings", screenshot_path=s_shot, ax_path=s_ax)
+            s_snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="zydock Settings",
+                screenshot_path=s_shot,
+                ax_path=s_ax,
+                bridge_socket=bridge_socket,
+            )
             sc4.artifacts.extend([s_shot.name, s_ax.name])
 
             app_nav = find_element(s_snap, identifier="settings.sidebar.appearance", label="Appearance")
             if not app_nav or not element_id(app_nav) or not snapshot_id(s_snap):
                 raise RuntimeError("Could not find Appearance sidebar item in Settings.")
-            peekaboo_click(on=element_id(app_nav), sid=snapshot_id(s_snap))  # type: ignore[arg-type]
+            peekaboo_click(on=element_id(app_nav), sid=snapshot_id(s_snap), bridge_socket=bridge_socket)  # type: ignore[arg-type]
             time.sleep(0.4)
 
             a_shot = run_dir / "04-settings-appearance.png"
             a_ax = run_dir / "04-settings-appearance.ax.json"
-            a_snap = peekaboo_see(pid=proc.pid, window_title="zydock Settings", screenshot_path=a_shot, ax_path=a_ax)
+            a_snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="zydock Settings",
+                screenshot_path=a_shot,
+                ax_path=a_ax,
+                bridge_socket=bridge_socket,
+            )
             sc4.artifacts.extend([a_shot.name, a_ax.name])
             black_btn = find_element(a_snap, identifier="settings.appearance.surface.black", label="Solid Black")
             if not black_btn or not element_id(black_btn) or not snapshot_id(a_snap):
                 raise RuntimeError("Could not find Solid Black surface option in Appearance settings.")
-            peekaboo_click(on=element_id(black_btn), sid=snapshot_id(a_snap))  # type: ignore[arg-type]
+            peekaboo_click(on=element_id(black_btn), sid=snapshot_id(a_snap), bridge_socket=bridge_socket)  # type: ignore[arg-type]
             time.sleep(0.4)
 
             if read_default(bundle_id, "notchBackground") != "black":
@@ -664,12 +827,12 @@ def run_scenarios(
             proc = launch_isolated_app(app_path, isolated_home=isolated_home, log_path=run_dir / "app-launch-2.log")
             time.sleep(1.5)
 
-            if wait_for_window(proc.pid, "Welcome to zydock", timeout=1.5) is not None:
+            if wait_for_window(proc.pid, "Welcome to zydock", timeout=1.5, bridge_socket=bridge_socket) is not None:
                 raise RuntimeError("Onboarding reappeared after relaunch.")
             sc4.assertions.append("Onboarding stayed dismissed after relaunch.")
 
             post_debug_notification(bundle_id, "settings")
-            if not wait_for_window(proc.pid, "zydock Settings", timeout=6.0):
+            if not wait_for_window(proc.pid, "zydock Settings", timeout=6.0, bridge_socket=bridge_socket):
                 raise RuntimeError("Settings window did not open after relaunch.")
             rg_shot = run_dir / "04-settings-relaunch-general.png"
             rg_ax = run_dir / "04-settings-relaunch-general.ax.json"
@@ -678,15 +841,22 @@ def run_scenarios(
                 window_title="zydock Settings",
                 screenshot_path=rg_shot,
                 ax_path=rg_ax,
+                bridge_socket=bridge_socket,
             )
             sc4.artifacts.extend([rg_shot.name, rg_ax.name])
             r_nav = find_element(r_snap, identifier="settings.sidebar.appearance", label="Appearance")
             if r_nav and element_id(r_nav) and snapshot_id(r_snap):
-                peekaboo_click(on=element_id(r_nav), sid=snapshot_id(r_snap))  # type: ignore[arg-type]
+                peekaboo_click(on=element_id(r_nav), sid=snapshot_id(r_snap), bridge_socket=bridge_socket)  # type: ignore[arg-type]
                 time.sleep(0.4)
             after_shot = run_dir / "04-settings-after-relaunch.png"
             after_ax = run_dir / "04-settings-after-relaunch.ax.json"
-            after_snap = peekaboo_see(pid=proc.pid, window_title="zydock Settings", screenshot_path=after_shot, ax_path=after_ax)
+            after_snap = peekaboo_see(
+                pid=proc.pid,
+                window_title="zydock Settings",
+                screenshot_path=after_shot,
+                ax_path=after_ax,
+                bridge_socket=bridge_socket,
+            )
             sc4.artifacts.extend([after_shot.name, after_ax.name])
             if read_default(bundle_id, "notchBackground") != "black":
                 raise RuntimeError("notchBackground did not persist across relaunch.")
@@ -714,6 +884,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", default=os.environ.get("UI_SMOKE_OUT_DIR", ".verify/ui-smoke"))
     parser.add_argument("--bundle-id", default=DEFAULT_SMOKE_BUNDLE_ID)
     parser.add_argument("--app-path", help="Optional prebuilt .app bundle (must match --bundle-id).")
+    parser.add_argument("--bridge-socket", help="Optional Peekaboo Bridge socket path (defaults to daemon status socket).")
     parser.add_argument("--preflight-only", action="store_true", help="Run read-only preflight checks without GUI execution.")
     parser.add_argument(
         "--allow-personal-desktop",
@@ -746,7 +917,10 @@ def main(argv: list[str] | None = None) -> int:
     run_dir = Path(tempfile.mkdtemp(prefix=f"{stamp}-{git_info['revision'][:12]}.", dir=out_root))
     started_utc = utc_now_iso()
 
-    preflight = collect_preflight(allow_personal_desktop=args.allow_personal_desktop)
+    preflight = collect_preflight(
+        allow_personal_desktop=args.allow_personal_desktop,
+        bridge_socket=args.bridge_socket,
+    )
     (run_dir / "preflight.json").write_text(json.dumps(asdict(preflight), indent=2) + "\n", encoding="utf-8")
 
     scenario_defs = [
@@ -779,6 +953,7 @@ def main(argv: list[str] | None = None) -> int:
                 bundle_id=args.bundle_id,
                 isolated_home=isolated_home,
                 run_dir=run_dir,
+                bridge_socket=preflight.bridge_socket,
             )
         except Exception as exc:
             scenarios = [

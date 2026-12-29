@@ -136,6 +136,35 @@ class UISmokeHelperTests(unittest.TestCase):
         self.assertTrue(ui_smoke.parse_ioreg_console_locked('    "IOConsoleLocked" = Yes\n'))
         self.assertIsNone(ui_smoke.parse_ioreg_console_locked("nothing here"))
 
+    def test_window_title_of_prefers_window_title_key(self) -> None:
+        self.assertEqual(ui_smoke.window_title_of({"window_title": "Welcome to zydock"}), "Welcome to zydock")
+        self.assertEqual(ui_smoke.window_title_of({"title": "zydock Settings"}), "zydock Settings")
+        self.assertEqual(ui_smoke.window_title_of({}), "")
+
+    def test_window_bounds_of(self) -> None:
+        self.assertEqual(
+            ui_smoke.window_bounds_of({"bounds": {"x": 386, "y": 141, "width": 740, "height": 552}}),
+            (386.0, 141.0, 740.0, 552.0),
+        )
+        self.assertIsNone(ui_smoke.window_bounds_of({}))
+
+    def test_snapshot_target_height_parses_observation_bounds(self) -> None:
+        snap = {
+            "data": {
+                "observation": {"target": {"bounds": [[436, 0], [640, 272]]}},
+                "coordinate_context": {"delivered_image_size": [640, 272]},
+            }
+        }
+        self.assertEqual(ui_smoke.snapshot_target_height(snap), 272.0)
+
+    def test_parse_bridge_socket(self) -> None:
+        out = "Bridge\n------\nSocket: /Users/wilson/Library/Application Support/Peekaboo/daemon.sock\nHost: onDemand\n"
+        self.assertEqual(
+            ui_smoke.parse_bridge_socket(out),
+            "/Users/wilson/Library/Application Support/Peekaboo/daemon.sock",
+        )
+        self.assertIsNone(ui_smoke.parse_bridge_socket("no socket line"))
+
     def test_format_summary_markdown(self) -> None:
         report = {
             "overall_status": "blocked",
@@ -150,13 +179,13 @@ class UISmokeHelperTests(unittest.TestCase):
                 "reasons": ["MacMode is 'personal'"],
             },
             "scenarios": [
-                {"id": "onboarding_skip", "title": "First-launch onboarding and Skip", "status": "blocked", "duration_seconds": 0.0, "detail": "MacMode is 'personal'"}
+                {"id": "onboarding_skip", "title": "First-launch onboarding and Skip", "status": "blocked", "duration_seconds": 0.0, "detail": "MacMode is 'personal'\nline two"}
             ],
         }
         md = ui_smoke.format_summary_markdown(report)
         self.assertIn("`abc1234`", md)
         self.assertIn("`onboarding_skip`", md)
-        self.assertIn("MacMode is 'personal'", md)
+        self.assertIn("MacMode is 'personal' line two", md)
 
 
 if __name__ == "__main__":

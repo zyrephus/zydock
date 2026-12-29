@@ -68,6 +68,7 @@ struct NotchView: View {
                     .opacity(state.isExpanded ? 0 : 1)
                     .animation(earsFade, value: state.isExpanded)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(state.isExpanded)
             }
             .overlay(alignment: .top) {
                 // Laid out at the final expanded width so it never reflows with
@@ -78,6 +79,7 @@ struct NotchView: View {
                     .frame(width: shapeWidth, height: notchHeight)
                     .clipped()
                     .allowsHitTesting(state.isExpanded)
+                    .accessibilityHidden(!state.isExpanded)
             }
             .overlay(alignment: .top) {
                 TabContentView(
@@ -99,6 +101,7 @@ struct NotchView: View {
                     .frame(width: shapeWidth, height: shapeHeight, alignment: .top)
                     .clipShape(NotchShape(bottomCornerRadius: state.isExpanded ? Layout.expandedBottomCornerRadius : Layout.bottomCornerRadius))
                     .allowsHitTesting(state.isExpanded)
+                    .accessibilityHidden(!state.isExpanded)
             }
             .overlay(alignment: .top) {
                 ZStack {
