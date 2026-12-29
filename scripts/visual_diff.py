@@ -171,8 +171,9 @@ def compare_images(
                 "-i",
                 str(candidate_path),
                 "-filter_complex",
-                "[0:v][1:v]blend=all_mode=difference,eq=brightness=0.05:contrast=4[d];"
-                "[0:v][1:v][d]hstack=inputs=3",
+                "[0:v]format=rgb24,split=2[a1][a2];[1:v]format=rgb24,split=2[b1][b2];"
+                "[a1][b1]blend=all_mode=difference,eq=brightness=0.05:contrast=4[d];"
+                "[a2][b2][d]hstack=inputs=3",
                 "-frames:v",
                 "1",
                 str(diff_output_path),
@@ -299,8 +300,8 @@ def extract_last_video_frame(video_path: Path, output_path: Path) -> Path:
             str(video_path),
             "-update",
             "1",
-            "-vsync",
-            "0",
+            "-fps_mode",
+            "passthrough",
             str(output_path),
         ],
         capture_output=True,

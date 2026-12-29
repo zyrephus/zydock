@@ -136,6 +136,8 @@ class LayoutGeometryTests(unittest.TestCase):
     def test_composited_region_for_notch(self) -> None:
         rect = visual_diff.Rect(x=436, y=0, width=640, height=272)
         self.assertEqual(visual_motion.composited_region_for_notch(rect, pad=16), "420,0,672,288")
+        neg = visual_diff.Rect(x=-800, y=-100, width=640, height=272)
+        self.assertEqual(visual_motion.composited_region_for_notch(neg, pad=16), "-816,-100,672,288")
 
 
 class VisualMotionRunnerTests(unittest.TestCase):
