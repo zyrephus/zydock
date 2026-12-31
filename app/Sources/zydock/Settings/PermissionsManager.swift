@@ -34,7 +34,7 @@ final class PermissionsManager: NSObject, ObservableObject {
     @Published private(set) var files: Status = .notDetermined
     @Published private(set) var automation: Status = .notDetermined
 
-    static let filesRequestedKey = "filesPermissionRequested"
+    nonisolated static let filesRequestedKey = "filesPermissionRequested"
 
     private let eventStore = EKEventStore()
     private let locationManager = CLLocationManager()
@@ -104,14 +104,7 @@ final class PermissionsManager: NSObject, ObservableObject {
             return
         }
         Task {
-            let granted: Bool
-            if #available(macOS 14, *) {
-                granted = (try? await eventStore.requestFullAccessToEvents()) ?? false
-            } else {
-                granted = await withCheckedContinuation { cont in
-                    eventStore.requestAccess(to: .event) { ok, _ in cont.resume(returning: ok) }
-                }
-            }
+            let granted = (try? await eventStore.requestFullAccessToEvents()) ?? false
             calendar = granted ? .authorized : currentCalendarStatus()
             NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
         }
@@ -180,7 +173,7 @@ final class PermissionsManager: NSObject, ObservableObject {
 
     // MARK: - Automation (Music & Spotify)
 
-    private static let mediaBundleIDs = ["com.spotify.client", "com.apple.Music"]
+    nonisolated private static let mediaBundleIDs = ["com.spotify.client", "com.apple.Music"]
 
     func requestAutomation() {
         if automation == .denied {
@@ -232,20 +225,11 @@ final class PermissionsManager: NSObject, ObservableObject {
 
     private func currentCalendarStatus() -> Status {
         let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(macOS 14, *) {
-            switch status {
-            case .authorized, .fullAccess: return .authorized
-            case .denied, .restricted, .writeOnly: return .denied
-            case .notDetermined: return .notDetermined
-            @unknown default: return .notDetermined
-            }
-        } else {
-            switch status {
-            case .authorized: return .authorized
-            case .denied, .restricted: return .denied
-            case .notDetermined: return .notDetermined
-            @unknown default: return .notDetermined
-            }
+        switch status {
+        case .authorized, .fullAccess: return .authorized
+        case .denied, .restricted, .writeOnly: return .denied
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
         }
     }
 

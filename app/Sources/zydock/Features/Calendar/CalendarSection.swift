@@ -36,7 +36,7 @@ struct CalendarSection: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { resetToToday(animated: false) }
-        .onChange(of: isExpanded) { expanded in
+        .onChange(of: isExpanded) { _, expanded in
             if !expanded { resetToToday(animated: false) }
         }
     }

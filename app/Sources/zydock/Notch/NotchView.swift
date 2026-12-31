@@ -128,10 +128,10 @@ struct NotchView: View {
                 }
             }
             .frame(width: shapeWidth, height: shapeHeight)
-            .onChange(of: state.isTrayDropTargeted) { targeted in
+            .onChange(of: state.isTrayDropTargeted) { _, targeted in
                 if targeted && trayEnabled { state.selectedTabID = "tray" }
             }
-            .onChange(of: state.isFileDragging) { dragging in
+            .onChange(of: state.isFileDragging) { _, dragging in
                 if !dragging { state.isTrayDropTargeted = false }
             }
             .animation(geometry.expansionAnimation, value: state.isExpanded)
@@ -146,16 +146,16 @@ struct NotchView: View {
             .onChange(of: showsGlass && state.showsGlassBackdrop, initial: true) { _, visible in
                 setGlassVisible(visible)
             }
-            .onChange(of: nowPlaying.title) { newTitle in
+            .onChange(of: nowPlaying.title) { _, newTitle in
                 guard !newTitle.isEmpty, nowPlaying.isPlaying else { return }
                 playSkipBump()
             }
-            .onChange(of: nowPlaying.isPlaying) { playing in
+            .onChange(of: nowPlaying.isPlaying) { _, playing in
                 guard nowPlaying.hasMedia else { return }
                 playSkipBump(thenPeek: playing)
             }
             .onReceive(ccController.sessionChanges) { handleSessionChange($0) }
-            .onChange(of: state.isExpanded) { expanded in
+            .onChange(of: state.isExpanded) { _, expanded in
                 if !expanded {
                     if state.acknowledgesCollapse {
                         ccController.sessionState?.acknowledgeDone()
@@ -163,7 +163,7 @@ struct NotchView: View {
                     state.isMirrorOpen = false
                 }
             }
-            .onChange(of: state.selectedTabID) { _ in
+            .onChange(of: state.selectedTabID) { _, _ in
                 if state.isMirrorOpen { state.isMirrorOpen = false }
             }
             .onAppear {
@@ -173,7 +173,7 @@ struct NotchView: View {
                 syncModuleRuntimes()
                 peeksEnabledAfter = Date().addingTimeInterval(1.5)
             }
-            .onChange(of: registry.enabledIDs) { _ in
+            .onChange(of: registry.enabledIDs) { _, _ in
                 syncModuleRuntimes()
                 if !ccEnabled && state.selectedTabID == "claudeCode" {
                     state.selectedTabID = "home"
@@ -426,7 +426,7 @@ private struct PeekNowPlaying: View {
                 textContent(textSpace: textSpace, height: geo.size.height, overflowing: overflowing)
             }
             .frame(width: available, alignment: overflowing ? .leading : .center)
-            .onChange(of: overflow) { startScroll(overflow: $0) }
+            .onChange(of: overflow) { _, newOverflow in startScroll(overflow: newOverflow) }
             .onAppear { startScroll(overflow: overflow) }
         }
         .frame(height: 16)
@@ -461,7 +461,7 @@ private struct PeekNowPlaying: View {
         GeometryReader { g in
             Color.clear
                 .onAppear { assign(g.size.width) }
-                .onChange(of: g.size.width) { assign($0) }
+                .onChange(of: g.size.width) { _, newWidth in assign(newWidth) }
         }
     }
 
