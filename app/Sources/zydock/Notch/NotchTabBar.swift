@@ -90,6 +90,7 @@ struct NotchTabBar: View {
     }
 
     var body: some View {
+        #if DEBUG
         HStack(spacing: Layout.tabSegmentSpacing) {
             GlassTabSwitcher(
                 title: "Tab", options: registry.tabs.map(\.id), selection: animatedSelection,
@@ -102,7 +103,6 @@ struct NotchTabBar: View {
                 }
             }
             .accessibilityIdentifier("notch.tabBar")
-            #if DEBUG
             if bluetooth.proposal == .b {
                 Button {
                     bluetooth.panelOpen.toggle()
@@ -117,9 +117,22 @@ struct NotchTabBar: View {
                 .buttonStyle(NotchPressStyle())
                 .accessibilityLabel("Bluetooth proposal tab")
             }
-            #endif
         }
         .popIn(appear)
+        #else
+        GlassTabSwitcher(
+            title: "Tab", options: registry.tabs.map(\.id), selection: animatedSelection,
+            segmentWidth: Layout.notchTabWidth,
+            itemIdentifier: { "notch.tab.\($0)" }
+        ) { id in
+            if let tab = registry.tabs.first(where: { $0.id == id }) {
+                Image(systemName: tab.icon)
+                    .accessibilityLabel(tab.title)
+            }
+        }
+        .accessibilityIdentifier("notch.tabBar")
+        .popIn(appear)
+        #endif
     }
 }
 

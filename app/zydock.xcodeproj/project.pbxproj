@@ -80,9 +80,9 @@
 		06C94D9A06439586E0707061 /* AgentIntegrationChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentIntegrationChecks.swift; sourceTree = "<group>"; };
 		074274B4E789CC6B2F996D36 /* HookServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookServer.swift; sourceTree = "<group>"; };
 		0D7B31C32BACFC32A3F1B8CD /* UpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateManager.swift; sourceTree = "<group>"; };
+		141D4552353EA3D68269C273 /* BluetoothProposalSandbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothProposalSandbox.swift; sourceTree = "<group>"; };
 		1CC9CF4697690FB4F73B81A7 /* AgentIntegrations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentIntegrations.swift; sourceTree = "<group>"; };
 		2328997697952C11339C5EF5 /* ConfigurationRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationRegressionTests.swift; sourceTree = "<group>"; };
-		141D4552353EA3D68269C273 /* BluetoothProposalSandbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothProposalSandbox.swift; sourceTree = "<group>"; };
 		252955F5D7362B8D2DDB3E5B /* ShortcutRecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutRecorderView.swift; sourceTree = "<group>"; };
 		2B64C3B15D1662C9CE8726BF /* AnimationLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimationLab.swift; sourceTree = "<group>"; };
 		37F016A014A0F39E0DA74374 /* TrayManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrayManager.swift; sourceTree = "<group>"; };

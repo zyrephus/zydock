@@ -127,6 +127,14 @@ final class NotchWindow {
             .store(in: &cancellables)
 
         #if DEBUG
+        state.$labBluetoothPeekVisible
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in self?.handleBluetoothPeekChange(visible) }
+            .store(in: &cancellables)
+        #endif
+
+        #if DEBUG
         // Lets a script drive the notch for screenshots and UI smoke tests.
         // Scoped to the active bundle identifier so isolated test runs do not
         // interfere with a running Zydock instance.
@@ -454,8 +462,37 @@ final class NotchWindow {
 
     private func settledPanelFrame() -> NSRect {
         if isExpanded { return expandedPanelFrame() }
+        #if DEBUG
+        if state.labBluetoothPeekVisible {
+            return bluetoothPeekPanelFrame()
+        }
+        #endif
         return panelFrame(state.peek == nil ? collapsedFrame() : peekFrame())
     }
+
+    #if DEBUG
+    private func bluetoothPeekPanelFrame() -> NSRect {
+        let minWidth = max(notchW + earExtension * 2 + Layout.skipBumpWidth * 2,
+                           BluetoothPeekCard.cardSize.width + 24)
+        let minHeight = notchH + max(Layout.peekHeight, BluetoothPeekCard.cardSize.height + 16)
+        return alignedPanelFrame(anchoredFrame(width: minWidth, height: minHeight))
+    }
+
+    private func handleBluetoothPeekChange(_ visible: Bool) {
+        guard !isExpanded else { return }
+        if visible {
+            if state.showsGlassBackdrop {
+                finishCollapse()
+                return
+            }
+            pendingFrameShrink?.cancel()
+            pendingFrameShrink = nil
+            setPanelFrame(bluetoothPeekPanelFrame())
+        } else {
+            scheduleFrameShrink()
+        }
+    }
+    #endif
 
     /// Grow the window for the peek sliver (instant — the extra area is
     /// transparent until SwiftUI animates the shape into it).
@@ -468,7 +505,15 @@ final class NotchWindow {
             }
             pendingFrameShrink?.cancel()
             pendingFrameShrink = nil
+            #if DEBUG
+            if state.labBluetoothPeekVisible {
+                setPanelFrame(bluetoothPeekPanelFrame())
+            } else {
+                setPanelFrame(panelFrame(peekFrame()))
+            }
+            #else
             setPanelFrame(panelFrame(peekFrame()))
+            #endif
         } else {
             scheduleFrameShrink()
         }
@@ -681,6 +726,12 @@ extension NotchWindow {
         guard let snapshot = labSnapshot else { return }
         labSnapshot = nil
         cancelLabPlayback()
+        state.labBluetoothVisible = false
+        state.labBluetoothPeekVisible = false
+        MainActor.assumeIsolated {
+            BluetoothProposalStore.shared.panelOpen = false
+            BluetoothProposalStore.shared.dismissPeek()
+        }
         pinned = snapshot.pinned
         positionOverride = nil
         let tabs = ModuleRegistry.shared.tabs

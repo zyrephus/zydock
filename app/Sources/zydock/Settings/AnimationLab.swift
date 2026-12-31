@@ -152,10 +152,17 @@ private struct AnimationLabView: View {
                 }
                 Toggle("Show battery levels", isOn: $bluetooth.showBattery)
                 Button("Load local USDZ model…") { importingBluetoothModel = true }
-                if let url = bluetooth.customModelURL { Text(url.lastPathComponent).font(.caption).foregroundStyle(.secondary) }
+                if let url = bluetooth.customModelURL {
+                    HStack {
+                        Text(url.lastPathComponent).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Clear") { bluetooth.customModelURL = nil }
+                            .controlSize(.small)
+                    }
+                }
                 HStack {
                     Button("Show preview on notch") { bluetooth.triggerPeek(); notch.setBluetoothProposalPreview(true) }
-                    Button("Clear preview") { bluetooth.peekVisible = false; notch.setBluetoothProposalPreview(false) }
+                    Button("Clear preview") { bluetooth.dismissPeek(); notch.setBluetoothProposalPreview(false) }
                 }
                 Text("Proposal A adds a right-flank Bluetooth button. B adds a fifth-position Bluetooth shortcut. C keeps the top bar clear and uses a compact drawer trigger.")
                     .font(.caption).foregroundStyle(.secondary)

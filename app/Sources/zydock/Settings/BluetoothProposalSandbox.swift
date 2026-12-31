@@ -28,7 +28,17 @@ final class BluetoothProposalStore: ObservableObject {
     @Published var device: MockBluetoothDevice = .sony
     @Published var connected = false
     @Published var panelOpen = false
-    @Published var peekVisible = false
+    @Published var peekVisible = false {
+        didSet {
+            if !peekVisible {
+                dismissTask?.cancel()
+                dismissTask = nil
+                if peekHovering {
+                    peekHovering = false
+                }
+            }
+        }
+    }
     @Published var peekHovering = false
     @Published var showBattery = true
     @Published var customModelURL: URL?
@@ -37,23 +47,102 @@ final class BluetoothProposalStore: ObservableObject {
 
     func connect() { connected = true; triggerPeek() }
     func disconnect() { connected = false; triggerPeek() }
+    func dismissPeek() { peekVisible = false }
     func triggerPeek() {
-        dismissTask?.cancel(); peekVisible = true
+        dismissTask?.cancel()
+        dismissTask = nil
+        peekVisible = true
         scheduleDismiss()
     }
     func scheduleDismiss() {
         dismissTask?.cancel()
-        guard !peekHovering else { return }
+        dismissTask = nil
+        guard peekVisible, !peekHovering else { return }
         let task = DispatchWorkItem { [weak self] in
-            guard let self, !self.peekHovering else { return }
+            guard let self, self.peekVisible, !self.peekHovering else { return }
             self.peekVisible = false
         }
         dismissTask = task
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: task)
     }
     func setPeekHovering(_ hovering: Bool) {
+        guard peekVisible else {
+            if peekHovering { peekHovering = false }
+            return
+        }
         peekHovering = hovering
-        if hovering { dismissTask?.cancel() } else { scheduleDismiss() }
+        if hovering {
+            dismissTask?.cancel()
+            dismissTask = nil
+        } else {
+            scheduleDismiss()
+        }
+    }
+}
+
+private final class SubscriptionBox: @unchecked Sendable {
+    var subscription: EventSubscription?
+
+    func cancel() {
+        subscription?.cancel()
+        subscription = nil
+    }
+
+    deinit {
+        subscription?.cancel()
+    }
+}
+
+@MainActor
+private final class BluetoothTurntableDriver: ObservableObject {
+    private let subscriptionBox = SubscriptionBox()
+    private var angle: Float = 0
+    private var currentScale: Float = 0.72
+    private var scaleVelocity: Float = 0
+    private var targetScale: Float = 1.0
+    private let angularSpeed: Float = (.pi * 2) / 8.0
+    private(set) var isDisappeared = false
+
+    func prepare(container: Entity, connected: Bool) {
+        stop()
+        isDisappeared = false
+        angle = 0
+        currentScale = 0.72
+        scaleVelocity = 0
+        targetScale = connected ? 1.0 : 0.72
+        container.scale = SIMD3<Float>(repeating: currentScale)
+    }
+
+    func attach(_ subscription: EventSubscription) {
+        subscriptionBox.cancel()
+        subscriptionBox.subscription = subscription
+    }
+
+    func step(deltaTime: TimeInterval, container: Entity) {
+        let dt = Float(min(max(deltaTime, 0), 1.0 / 20.0))
+        angle = (angle + dt * angularSpeed).truncatingRemainder(dividingBy: .pi * 2)
+
+        let stiffness: Float = targetScale >= 1.0 ? 150 : 120
+        let damping: Float = targetScale >= 1.0 ? 14 : 20
+        let accel = stiffness * (targetScale - currentScale) - damping * scaleVelocity
+        scaleVelocity += accel * dt
+        currentScale = max(0.1, currentScale + scaleVelocity * dt)
+
+        container.transform.rotation = simd_quatf(angle: angle, axis: [0, 1, 0])
+        container.scale = SIMD3<Float>(repeating: currentScale)
+    }
+
+    func setConnected(_ connected: Bool) {
+        targetScale = connected ? 1.0 : 0.72
+    }
+
+    func markDisappeared() {
+        isDisappeared = true
+        stop()
+    }
+
+    func stop() {
+        subscriptionBox.cancel()
     }
 }
 
@@ -61,41 +150,99 @@ struct BluetoothDevice3DView: View {
     let device: MockBluetoothDevice
     var modelURL: URL? = nil
     var connected = true
-    @State private var spin = false
-    @State private var appeared = false
+
+    private var modelIdentity: String {
+        "\(device.rawValue)-\(modelURL?.absoluteString ?? "builtin")"
+    }
+
+    var body: some View {
+        BluetoothRealityStage(device: device, modelURL: modelURL, connected: connected)
+            .id(modelIdentity)
+            .saturation(connected ? 1 : 0.15)
+            .opacity(connected ? 1 : 0.58)
+            .animation(.easeInOut(duration: 0.3), value: connected)
+    }
+}
+
+private struct BluetoothRealityStage: View {
+    let device: MockBluetoothDevice
+    let modelURL: URL?
+    let connected: Bool
+
+    @StateObject private var driver = BluetoothTurntableDriver()
 
     var body: some View {
         RealityView { content in
-            if let modelURL, let model = try? await ModelEntity(contentsOf: modelURL) {
-                model.scale = SIMD3<Float>(repeating: 0.75)
-                content.add(model)
-            } else {
-                let root = makeDevice()
-                content.add(root)
-            }
+            let modelEntity = await Self.loadOrBuildEntity(device: device, modelURL: modelURL)
+            guard !Task.isCancelled, !driver.isDisappeared else { return }
+
+            let turntable = Entity()
+            turntable.name = "turntableRoot"
+            turntable.addChild(modelEntity)
+            content.add(turntable)
+
             let key = PointLight()
             key.light.intensity = 1100
             key.light.color = .white
             key.position = SIMD3<Float>(0.3, 0.5, 1.1)
             content.add(key)
+
             let rim = PointLight()
             rim.light.intensity = 850
             rim.light.color = NSColor(red: 0.40, green: 0.72, blue: 1, alpha: 1)
             rim.position = SIMD3<Float>(-0.8, 0.1, -0.8)
             content.add(rim)
-        } update: { content in
-            guard let entity = content.entities.first else { return }
-            entity.transform.rotation = simd_quatf(angle: spin ? .pi * 2 : 0, axis: [0, 1, 0])
+
+            let stageDriver = driver
+            stageDriver.prepare(container: turntable, connected: connected)
+            let subscription = content.subscribe(to: SceneEvents.Update.self) { [weak stageDriver, weak turntable] event in
+                guard let stageDriver, let turntable else { return }
+                stageDriver.step(deltaTime: event.deltaTime, container: turntable)
+            }
+            stageDriver.attach(subscription)
+        } update: { _ in
+            driver.setConnected(connected)
         }
         .background(.clear)
-        .scaleEffect(connected ? (appeared ? 1 : 0.72) : 0.72)
-        .saturation(connected ? 1 : 0.15)
-        .opacity(connected ? 1 : 0.62)
-        .onAppear { withAnimation(.spring(response: 0.55, dampingFraction: 0.68)) { appeared = true }; withAnimation(.linear(duration: 8).repeatForever(autoreverses: false)) { spin = true } }
-        .onChange(of: device) { _, _ in appeared = false; withAnimation(.spring(response: 0.55, dampingFraction: 0.68)) { appeared = true } }
+        .onChange(of: connected) { _, isConnected in
+            driver.setConnected(isConnected)
+        }
+        .onDisappear {
+            driver.markDisappeared()
+        }
     }
 
-    private func makeDevice() -> ModelEntity {
+    private static func loadOrBuildEntity(device: MockBluetoothDevice, modelURL: URL?) async -> Entity {
+        if let modelURL {
+            let accessing = modelURL.startAccessingSecurityScopedResource()
+            defer {
+                if accessing {
+                    modelURL.stopAccessingSecurityScopedResource()
+                }
+            }
+            if let loaded = try? await Entity(contentsOf: modelURL) {
+                return normalizeModel(loaded)
+            }
+        }
+        return makeDevice(device)
+    }
+
+    private static func normalizeModel(_ entity: Entity, targetExtent: Float = 0.72) -> Entity {
+        let wrapper = Entity()
+        wrapper.addChild(entity)
+        let bounds = entity.visualBounds(relativeTo: wrapper)
+        let extents = bounds.extents
+        let maxExtent = max(extents.x, max(extents.y, extents.z))
+        if maxExtent.isFinite && maxExtent > 0.0001 {
+            let scaleFactor = targetExtent / maxExtent
+            entity.scale *= SIMD3<Float>(repeating: scaleFactor)
+            let normalizedBounds = entity.visualBounds(relativeTo: wrapper)
+            entity.position -= normalizedBounds.center
+        }
+        return wrapper
+    }
+
+    private static func makeDevice(_ device: MockBluetoothDevice) -> ModelEntity {
         let root = ModelEntity()
         switch device {
         case .sony:
@@ -134,9 +281,9 @@ struct BluetoothDevice3DView: View {
         return root
     }
 
-    private func metal(_ hex: UInt32) -> any RealityKit.Material { SimpleMaterial(color: color(hex), roughness: 0.34, isMetallic: true) }
-    private func plastic(_ hex: UInt32) -> any RealityKit.Material { SimpleMaterial(color: color(hex), roughness: 0.22, isMetallic: false) }
-    private func color(_ hex: UInt32) -> NSColor { NSColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1) }
+    private static func metal(_ hex: UInt32) -> any RealityKit.Material { SimpleMaterial(color: color(hex), roughness: 0.34, isMetallic: true) }
+    private static func plastic(_ hex: UInt32) -> any RealityKit.Material { SimpleMaterial(color: color(hex), roughness: 0.22, isMetallic: false) }
+    private static func color(_ hex: UInt32) -> NSColor { NSColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1) }
 }
 
 struct BluetoothBatteryRings: View {
@@ -190,6 +337,7 @@ struct BluetoothNotchSandbox: View {
 }
 
 struct BluetoothPeekCard: View {
+    nonisolated static let cardSize = CGSize(width: 390, height: 120)
     @ObservedObject var store = BluetoothProposalStore.shared
     var body: some View {
         HStack(spacing: 8) {
@@ -202,10 +350,16 @@ struct BluetoothPeekCard: View {
             }
             Spacer()
         }
-        .padding(12).frame(width: 390, height: 120).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.2), lineWidth: 1)).foregroundStyle(.white)
+        .padding(12)
+        .frame(width: Self.cardSize.width, height: Self.cardSize.height)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.2), lineWidth: 1))
+        .foregroundStyle(.white)
         .onHover { hovering in
             store.setPeekHovering(hovering)
+        }
+        .onDisappear {
+            store.peekHovering = false
         }
     }
 }

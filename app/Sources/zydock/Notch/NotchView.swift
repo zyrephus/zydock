@@ -107,7 +107,7 @@ struct NotchView: View {
                     .accessibilityHidden(!state.isExpanded)
                     #if DEBUG
                     .overlay {
-                        if bluetoothStore.proposal == .c && !state.labBluetoothVisible {
+                        if state.isExpanded && bluetoothStore.proposal == .c && !state.labBluetoothVisible {
                             Button {
                                 bluetoothStore.panelOpen = true
                             } label: {
@@ -124,7 +124,7 @@ struct NotchView: View {
                             .padding(.leading, Layout.horizontalPadding)
                             .padding(.top, 14)
                         } else if state.labBluetoothVisible {
-                            BluetoothNotchSandbox(compact: BluetoothProposalStore.shared.proposal == .c)
+                            BluetoothNotchSandbox(compact: bluetoothStore.proposal == .c)
                                 .frame(width: expandedWidth, height: expandedHeight)
                                 .padding(.top, notchHeight)
                         }
@@ -158,15 +158,6 @@ struct NotchView: View {
                         }
                 }
             }
-            #if DEBUG
-            .overlay(alignment: .top) {
-                if bluetoothStore.peekVisible {
-                    BluetoothPeekCard()
-                        .padding(.top, notchHeight)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            #endif
             .frame(width: shapeWidth, height: shapeHeight)
             .onChange(of: state.isTrayDropTargeted) { targeted in
                 if targeted && trayEnabled { state.selectedTabID = "tray" }
@@ -178,6 +169,16 @@ struct NotchView: View {
             .animation(geometry.peekAnimation, value: isPeeking)
             .id(state.snapID)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            #if DEBUG
+            .overlay(alignment: .top) {
+                if bluetoothStore.peekVisible {
+                    BluetoothPeekCard()
+                        .padding(.top, notchHeight)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.36, dampingFraction: 0.82), value: bluetoothStore.peekVisible)
+            #endif
             .allowsHitTesting(state.labMode != .scripted)
             // The notch is dark in both system appearances, so glass and
             // semantic colors resolve for dark.
@@ -209,6 +210,9 @@ struct NotchView: View {
             }
             .onChange(of: bluetoothStore.proposal) { _, proposal in
                 state.labBluetoothProposal = proposal
+            }
+            .onChange(of: bluetoothStore.peekVisible, initial: true) { _, visible in
+                state.labBluetoothPeekVisible = visible
             }
             #endif
             .onChange(of: state.selectedTabID) { _ in

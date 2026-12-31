@@ -27,6 +27,7 @@ final class NotchState: ObservableObject {
     #if DEBUG
     @Published var labBluetoothVisible = false
     @Published var labBluetoothProposal: BluetoothProposal = .a
+    @Published var labBluetoothPeekVisible = false
     #endif
 
     enum LabMode {
