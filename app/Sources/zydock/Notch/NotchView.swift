@@ -107,7 +107,23 @@ struct NotchView: View {
                     .accessibilityHidden(!state.isExpanded)
                     #if DEBUG
                     .overlay {
-                        if state.labBluetoothVisible {
+                        if bluetoothStore.proposal == .c && !state.labBluetoothVisible {
+                            Button {
+                                bluetoothStore.panelOpen = true
+                            } label: {
+                                Label("Bluetooth", systemImage: "bluetooth")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 7)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(.leading, Layout.horizontalPadding)
+                            .padding(.top, 14)
+                        } else if state.labBluetoothVisible {
                             BluetoothNotchSandbox(compact: BluetoothProposalStore.shared.proposal == .c)
                                 .frame(width: expandedWidth, height: expandedHeight)
                                 .padding(.top, notchHeight)
