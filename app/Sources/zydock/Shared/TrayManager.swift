@@ -2,6 +2,7 @@ import AppKit
 import CoreServices
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum TrayItemKind {
     case text(String)
@@ -267,6 +268,61 @@ final class TrayManager: ObservableObject {
         }
 
         return NSItemProvider()
+    }
+
+    /// Resolves dropped files and images into file URLs for NSSharingService.
+    /// Image representations without an existing file are normalized into the
+    /// Tray cache so AirDrop receives a real URL.
+    @discardableResult
+    func prepareAirDropURLs(from providers: [NSItemProvider], onReady: @escaping ([URL]) -> Void) -> Bool {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var urls: [URL] = []
+        var accepted = false
+
+        for provider in providers {
+            let fileURLType = UTType.fileURL.identifier
+            if provider.hasItemConformingToTypeIdentifier(fileURLType) {
+                accepted = true
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: fileURLType) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let rawURL = URL(dataRepresentation: data, relativeTo: nil), rawURL.isFileURL else { return }
+                    let url = ((rawURL as NSURL).filePathURL ?? rawURL).standardizedFileURL
+                    lock.lock()
+                    urls.append(url)
+                    lock.unlock()
+                }
+                continue
+            }
+
+            let imageTypes = [UTType.png.identifier, UTType.tiff.identifier, UTType.jpeg.identifier, UTType.image.identifier]
+            guard let type = imageTypes.first(where: provider.hasItemConformingToTypeIdentifier) else { continue }
+            accepted = true
+            group.enter()
+            provider.loadDataRepresentation(forTypeIdentifier: type) { [weak self] data, _ in
+                defer { group.leave() }
+                guard let self, let data, let url = self.writeCachedImage(data: data) else { return }
+                lock.lock()
+                urls.append(url)
+                lock.unlock()
+            }
+        }
+
+        guard accepted else { return false }
+        group.notify(queue: .main) {
+            lock.lock()
+            let resolvedURLs = urls
+            lock.unlock()
+            if !resolvedURLs.isEmpty { onReady(resolvedURLs) }
+        }
+        return true
+    }
+
+    func fileURLForAirDrop(_ item: TrayItem) -> URL? {
+        if let url = item.fileURL, FileManager.default.fileExists(atPath: url.path) { return url }
+        if case .image = item.kind, let data = item.rawData { return writeCachedImage(data: data) }
+        return nil
     }
 
     // MARK: - Screenshot Monitoring

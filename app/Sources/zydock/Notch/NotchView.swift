@@ -6,6 +6,7 @@ struct NotchView: View {
     var earWidth: CGFloat
     @ObservedObject var state: NotchState
     var setGlassVisible: (Bool) -> Void
+    var requestAirDrop: ([URL]) -> Void
 
     private var expandedSize: CGSize { state.expandedSize(notchWidth: notchWidth) }
     private var expandedWidth: CGFloat { expandedSize.width }
@@ -91,7 +92,8 @@ struct NotchView: View {
                     calendar: calendar,
                     sessionState: ccController.sessionState,
                     trayManager: trayController.trayManager,
-                    isTrayDropTargeted: state.isTrayDropTargeted
+                    isTrayDropTargeted: state.isTrayDropTargeted,
+                    shareViaAirDrop: requestAirDrop
                 )
                     // Fixed content area, so the album art etc. are at their
                     // final size/position immediately and don't grow outward.
@@ -116,18 +118,38 @@ struct NotchView: View {
                 .allowsHitTesting(false)
             }
             .overlay {
-                // The tray's drop target covers the whole notch shape on any
-                // tab. It is the topmost layer, so the drop reaches it over
-                // the tray's scroll views, and it exists only during a file
-                // drag, so it never takes clicks or scrolling.
+                // Split the active drag target into a wide shelf zone and a
+                // dedicated AirDrop zone. This stays above the scroll views
+                // while only intercepting input during a file drag.
                 if state.isFileDragging && trayEnabled {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onDrop(of: [.fileURL, .image], isTargeted: trayTarget) { providers in
-                            guard state.labMode == nil else { return false }
-                            guard let tray = trayController.trayManager else { return false }
-                            return tray.ingestDrop(providers)
+                    GeometryReader { geometry in
+                        HStack(spacing: 8) {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .strokeBorder(Color.white.opacity(state.isTrayDropTargeted ? 0.45 : 0.2), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                                }
+                                .onDrop(of: [.fileURL, .image], isTargeted: trayTarget) { providers in
+                                    guard state.labMode == nil else { return false }
+                                    guard let tray = trayController.trayManager else { return false }
+                                    return tray.ingestDrop(providers)
+                                }
+                                .frame(width: max(0, (geometry.size.width - 8) * 0.7))
+
+                            airDropDropZone
+                                .frame(width: max(0, (geometry.size.width - 8) * 0.3))
+                                .onDrop(of: [.fileURL, .image], isTargeted: $state.isAirDropDropTargeted) { providers in
+                                    guard state.labMode == nil, let tray = trayController.trayManager else { return false }
+                                    return tray.prepareAirDropURLs(from: providers) { urls in
+                                        requestAirDrop(urls)
+                                    }
+                                }
                         }
+                    }
+                    .padding(.horizontal, Layout.horizontalPadding)
+                    .padding(.top, notchHeight + 8)
+                    .padding(.bottom, Layout.contentPadding)
                 }
             }
             .frame(width: shapeWidth, height: shapeHeight)
@@ -135,7 +157,10 @@ struct NotchView: View {
                 if targeted && trayEnabled { state.selectedTabID = "tray" }
             }
             .onChange(of: state.isFileDragging) { dragging in
-                if !dragging { state.isTrayDropTargeted = false }
+                if !dragging {
+                    state.isTrayDropTargeted = false
+                    state.isAirDropDropTargeted = false
+                }
             }
             .animation(geometry.expansionAnimation, value: state.isExpanded)
             .animation(geometry.peekAnimation, value: isPeeking)
@@ -194,6 +219,20 @@ struct NotchView: View {
                 if state.labMode != .scripted { state.isTrayDropTargeted = targeted }
             }
         )
+    }
+
+    private var airDropDropZone: some View {
+        VStack(spacing: 7) {
+            Image(systemName: "airplayaudio")
+                .font(.system(size: 21, weight: .medium))
+            Text("AirDrop")
+                .font(.system(size: Typography.primary, weight: .semibold))
+        }
+        .foregroundStyle(.white.opacity(0.9))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.white.opacity(state.isAirDropDropTargeted ? 0.2 : 0.1), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(state.isAirDropDropTargeted ? 0.65 : 0.24), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: - Background
