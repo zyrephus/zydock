@@ -14,6 +14,7 @@ final class NotchState: ObservableObject {
     @Published var peek: PeekKind?
     /// A drag is over the notch and the Tray module can take it.
     @Published var isTrayDropTargeted = false
+    @Published var isAirDropDropTargeted = false
     /// A file drag is in progress near the notch.
     @Published var isFileDragging = false
     /// On-demand Quick Mirror overlay; always resets to false on collapse.
