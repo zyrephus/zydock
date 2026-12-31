@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct TrayView: View {
     @ObservedObject var trayManager: TrayManager
     var isDropTargeted: Bool
+    var shareViaAirDrop: ([URL]) -> Void
     @State private var copiedItemID: UUID?
     @State private var hoveredItemID: UUID?
     @State private var section: TraySection = .files
@@ -155,6 +156,24 @@ struct TrayView: View {
                 }
                 .offset(x: -4, y: -4)
                 .transition(.opacity.combined(with: .scale(scale: 0.7)))
+            }
+
+            if hoveredItemID == item.id && copiedItemID != item.id && canShareViaAirDrop(item) {
+                shareBadge {
+                    guard let url = trayManager.fileURLForAirDrop(item) else { return }
+                    shareViaAirDrop([url])
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .offset(x: -4, y: -18)
+                .transition(.opacity.combined(with: .scale(scale: 0.7)))
+            }
+        }
+        .contextMenu {
+            if canShareViaAirDrop(item) {
+                Button("Share via AirDrop", systemImage: "airplayaudio") {
+                    guard let url = trayManager.fileURLForAirDrop(item) else { return }
+                    shareViaAirDrop([url])
+                }
             }
         }
         .animation(.easeInOut(duration: 0.12), value: hoveredItemID == item.id && copiedItemID != item.id)
@@ -312,6 +331,26 @@ struct TrayView: View {
         }
         .buttonStyle(.plain)
         .help(isPinned ? "Unpin" : "Pin")
+    }
+
+    private func shareBadge(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                Circle().fill(Color.black.opacity(0.78))
+                Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.5)
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.95))
+            }
+            .frame(width: 18, height: 18)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Share via AirDrop")
+    }
+
+    private func canShareViaAirDrop(_ item: TrayItem) -> Bool {
+        item.fileURL != nil || item.rawData != nil
     }
 
     // MARK: - Shared

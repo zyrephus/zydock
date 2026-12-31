@@ -10,6 +10,7 @@ struct TabContentView: View {
     var sessionState: SessionState?
     var trayManager: TrayManager?
     var isTrayDropTargeted: Bool
+    var shareViaAirDrop: ([URL]) -> Void
     @Environment(\.notchTiming) private var timing
 
     var body: some View {
@@ -33,7 +34,7 @@ struct TabContentView: View {
                     }
                 case "tray":
                     if let trayManager {
-                        TrayView(trayManager: trayManager, isDropTargeted: isTrayDropTargeted)
+                        TrayView(trayManager: trayManager, isDropTargeted: isTrayDropTargeted, shareViaAirDrop: shareViaAirDrop)
                             .popIn(isExpanded)
                             .transition(transition)
                     } else {

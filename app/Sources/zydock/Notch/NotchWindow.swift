@@ -4,11 +4,13 @@ import Combine
 import QuartzCore
 import SwiftUI
 
-final class NotchWindow {
+final class NotchWindow: NSObject, NSSharingServiceDelegate {
     private var panel: NSPanel?
     private var host: NSHostingView<NotchView>?
     private var glassWindow: NotchGlassWindow?
     private var glassHost: NSHostingView<NotchGlassBackdrop>?
+    private var airDropService: NSSharingService?
+    private var wasPinnedBeforeAirDrop: Bool?
 
     private var screenFrame: NSRect = .zero
     private var positionOverride: CGPoint?
@@ -74,7 +76,8 @@ final class NotchWindow {
             notchWidth: notchW,
             earWidth: earExtension,
             state: state,
-            setGlassVisible: { [weak self] visible in self?.setGlassVisible(visible) }
+            setGlassVisible: { [weak self] visible in self?.setGlassVisible(visible) },
+            requestAirDrop: { [weak self] urls in self?.shareViaAirDrop(urls) }
         )
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
@@ -535,11 +538,44 @@ final class NotchWindow {
     }
 
     func togglePinned() {
-        guard state.labMode == nil else { return }
+        guard state.labMode == nil, wasPinnedBeforeAirDrop == nil else { return }
         pinned.toggle()
         if pinned {
             if !isExpanded { expand() }
         } else {
+            collapse()
+        }
+    }
+
+    private func shareViaAirDrop(_ urls: [URL]) {
+        guard !urls.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
+        wasPinnedBeforeAirDrop = pinned
+        if !pinned { pinned = true }
+        if !isExpanded {
+            expand(tab: "tray")
+        } else {
+            state.selectedTabID = "tray"
+        }
+        service.delegate = self
+        airDropService = service
+        service.perform(withItems: urls)
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        finishAirDropHandoff()
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+        finishAirDropHandoff()
+    }
+
+    private func finishAirDropHandoff() {
+        guard let wasPinnedBeforeAirDrop else { return }
+        self.wasPinnedBeforeAirDrop = nil
+        airDropService?.delegate = nil
+        airDropService = nil
+        if !wasPinnedBeforeAirDrop {
+            pinned = false
             collapse()
         }
     }
