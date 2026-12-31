@@ -171,7 +171,7 @@ struct NotchView: View {
             }
             .onAppear {
                 metrics.start()
-                calendar.start(promptIfNeeded: false)
+                calendar.start()
                 weather.start()
                 syncModuleRuntimes()
                 peeksEnabledAfter = Date().addingTimeInterval(1.5)

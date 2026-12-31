@@ -5,19 +5,14 @@ import Combine
 
 @MainActor
 final class CalendarManager: ObservableObject {
-    enum Authorization {
-        case notDetermined
-        case denied
-        case authorized
-    }
-
-    @Published private(set) var authorization: Authorization = .notDetermined
+    @Published private(set) var authorization: PermissionsManager.Status = .notDetermined
     @Published private(set) var eventsByDay: [Date: [EKEvent]] = [:]
 
-    private let store = EKEventStore()
+    private let permissions = PermissionsManager.shared
+    private var store: EKEventStore { permissions.calendarEventStore }
     private let cal = Calendar.current
     private var changeObserver: NSObjectProtocol?
-    private var permissionObserver: NSObjectProtocol?
+    private var permissionSubscription: AnyCancellable?
     private var refreshTimer: Timer?
     private var didStart = false
 
@@ -25,22 +20,19 @@ final class CalendarManager: ObservableObject {
     private let lookaheadDays = 21
 
     init() {
-        updateAuthorization()
+        authorization = permissions.calendar
     }
 
     deinit {
         if let changeObserver {
             NotificationCenter.default.removeObserver(changeObserver)
         }
-        if let permissionObserver {
-            NotificationCenter.default.removeObserver(permissionObserver)
-        }
         refreshTimer?.invalidate()
     }
 
     // MARK: - Lifecycle
 
-    func start(promptIfNeeded: Bool = true) {
+    func start() {
         guard !didStart else { return }
         didStart = true
 
@@ -50,27 +42,33 @@ final class CalendarManager: ObservableObject {
             Task { @MainActor in self?.refresh() }
         }
 
-        permissionObserver = NotificationCenter.default.addObserver(
-            forName: .zydockPermissionsDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        permissionSubscription = permissions.$calendar.removeDuplicates().sink { [weak self] status in
+            guard let self else { return }
+            if authorization != .authorized && status == .authorized {
+                store.reset()
+            }
+            authorization = status
+            refresh()
         }
 
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let previousAuthorization = self.authorization
+                self.permissions.refreshCalendarAuthorization()
+                if self.authorization == previousAuthorization {
+                    self.refresh()
+                }
+            }
         }
-
-        Task { await ensureAuthorizedAndRefresh(promptIfNeeded: promptIfNeeded) }
     }
 
     func requestAccess() {
-        Task { await ensureAuthorizedAndRefresh(promptIfNeeded: true) }
+        permissions.requestCalendar()
     }
 
     func openSystemSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
-            NSWorkspace.shared.open(url)
-        }
+        permissions.openCalendarSettings()
     }
 
     // MARK: - Queries
@@ -79,60 +77,9 @@ final class CalendarManager: ObservableObject {
         eventsByDay[cal.startOfDay(for: date)] ?? []
     }
 
-    // MARK: - Authorization
-
-    private func updateAuthorization() {
-        let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(macOS 14, *) {
-            switch status {
-            case .notDetermined: authorization = .notDetermined
-            case .denied, .restricted, .writeOnly: authorization = .denied
-            case .authorized, .fullAccess: authorization = .authorized
-            @unknown default: authorization = .notDetermined
-            }
-        } else {
-            switch status {
-            case .notDetermined: authorization = .notDetermined
-            case .denied, .restricted: authorization = .denied
-            case .authorized: authorization = .authorized
-            default: authorization = .notDetermined
-            }
-        }
-    }
-
-    private func ensureAuthorizedAndRefresh(promptIfNeeded: Bool) async {
-        let status = EKEventStore.authorizationStatus(for: .event)
-        if status == .notDetermined && promptIfNeeded {
-            let granted = await requestSystemAccess()
-            authorization = granted ? .authorized : .denied
-        } else {
-            updateAuthorization()
-        }
-        if authorization == .authorized {
-            refresh()
-        }
-    }
-
-    private func requestSystemAccess() async -> Bool {
-        if #available(macOS 14, *) {
-            do {
-                return try await store.requestFullAccessToEvents()
-            } catch {
-                return false
-            }
-        } else {
-            return await withCheckedContinuation { cont in
-                store.requestAccess(to: .event) { granted, _ in
-                    cont.resume(returning: granted)
-                }
-            }
-        }
-    }
-
     // MARK: - Refresh
 
     private func refresh() {
-        updateAuthorization()
         guard authorization == .authorized else {
             eventsByDay = [:]
             return
