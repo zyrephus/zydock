@@ -97,6 +97,8 @@ private struct AnimationLabView: View {
     @State private var marker: Marker = .start
     @State private var timing = NotchTiming()
     @State private var useMouse = false
+    @State private var importingBluetoothModel = false
+    @ObservedObject private var bluetooth = BluetoothProposalStore.shared
 
     private var unavailableReason: String? { preset.unavailableReason(registry: registry) }
 
@@ -134,6 +136,38 @@ private struct AnimationLabView: View {
                 }
             }
 
+            Section("Bluetooth 3D proposals") {
+                Picker("Layout", selection: $bluetooth.proposal) {
+                    ForEach(BluetoothProposal.allCases) { proposal in Text(proposal.rawValue).tag(proposal) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Active device", selection: $bluetooth.device) {
+                    ForEach(MockBluetoothDevice.allCases) { device in Text(device.rawValue).tag(device) }
+                }
+                HStack {
+                    Button("Connect") { bluetooth.connect() }
+                    Button("Disconnect") { bluetooth.disconnect() }
+                    Button("Open Bluetooth panel") { bluetooth.panelOpen = true; notch.setBluetoothProposalPreview(true) }
+                    Button("Close panel") { bluetooth.panelOpen = false; notch.setBluetoothProposalPreview(false) }
+                }
+                Toggle("Show battery levels", isOn: $bluetooth.showBattery)
+                Button("Load local USDZ model…") { importingBluetoothModel = true }
+                if let url = bluetooth.customModelURL {
+                    HStack {
+                        Text(url.lastPathComponent).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Clear") { bluetooth.customModelURL = nil }
+                            .controlSize(.small)
+                    }
+                }
+                HStack {
+                    Button("Show preview on notch") { bluetooth.triggerPeek(); notch.setBluetoothProposalPreview(true) }
+                    Button("Clear preview") { bluetooth.dismissPeek(); notch.setBluetoothProposalPreview(false) }
+                }
+                Text("Proposal A adds a right-flank Bluetooth button. B adds a fifth-position Bluetooth shortcut. C keeps the top bar clear and uses a compact drawer trigger.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Position") {
                 Picker("Move marker", selection: $marker) {
                     ForEach(Marker.allCases, id: \.self) { marker in
@@ -162,6 +196,9 @@ private struct AnimationLabView: View {
             }
         }
         .formStyle(.grouped)
+        .fileImporter(isPresented: $importingBluetoothModel, allowedContentTypes: [.usdz]) { result in
+            if case .success(let url) = result { bluetooth.customModelURL = url }
+        }
         .onChange(of: useMouse) { _, _ in resetDock() }
         .onChange(of: registry.enabledIDs) { _, _ in resetDock() }
         .onChange(of: timing) { _, _ in

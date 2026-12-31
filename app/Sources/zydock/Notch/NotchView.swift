@@ -18,6 +18,9 @@ struct NotchView: View {
     @StateObject private var ccController = ClaudeCodeController()
     @StateObject private var trayController = TrayController()
     @ObservedObject private var registry: ModuleRegistry = .shared
+    #if DEBUG
+    @ObservedObject private var bluetoothStore = BluetoothProposalStore.shared
+    #endif
 
     private let shapeSideInset: CGFloat = Layout.shapeInset
 
@@ -102,6 +105,31 @@ struct NotchView: View {
                     .clipShape(NotchShape(bottomCornerRadius: state.isExpanded ? Layout.expandedBottomCornerRadius : Layout.bottomCornerRadius))
                     .allowsHitTesting(state.isExpanded)
                     .accessibilityHidden(!state.isExpanded)
+                    #if DEBUG
+                    .overlay {
+                        if state.isExpanded && bluetoothStore.proposal == .c && !state.labBluetoothVisible {
+                            Button {
+                                bluetoothStore.panelOpen = true
+                            } label: {
+                                Label("Bluetooth", systemImage: "bluetooth")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 7)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(.leading, Layout.horizontalPadding)
+                            .padding(.top, 14)
+                        } else if state.labBluetoothVisible {
+                            BluetoothNotchSandbox(compact: bluetoothStore.proposal == .c)
+                                .frame(width: expandedWidth, height: expandedHeight)
+                                .padding(.top, notchHeight)
+                        }
+                    }
+                    #endif
             }
             .overlay(alignment: .top) {
                 ZStack {
@@ -141,6 +169,16 @@ struct NotchView: View {
             .animation(geometry.peekAnimation, value: isPeeking)
             .id(state.snapID)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            #if DEBUG
+            .overlay(alignment: .top) {
+                if bluetoothStore.peekVisible {
+                    BluetoothPeekCard()
+                        .padding(.top, notchHeight)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.36, dampingFraction: 0.82), value: bluetoothStore.peekVisible)
+            #endif
             .allowsHitTesting(state.labMode != .scripted)
             // The notch is dark in both system appearances, so glass and
             // semantic colors resolve for dark.
@@ -166,6 +204,17 @@ struct NotchView: View {
                     state.isMirrorOpen = false
                 }
             }
+            #if DEBUG
+            .onChange(of: bluetoothStore.panelOpen) { _, isOpen in
+                state.labBluetoothVisible = isOpen
+            }
+            .onChange(of: bluetoothStore.proposal) { _, proposal in
+                state.labBluetoothProposal = proposal
+            }
+            .onChange(of: bluetoothStore.peekVisible, initial: true) { _, visible in
+                state.labBluetoothPeekVisible = visible
+            }
+            #endif
             .onChange(of: state.selectedTabID) { _ in
                 if state.isMirrorOpen { state.isMirrorOpen = false }
             }
@@ -385,6 +434,21 @@ struct NotchView: View {
                     .popIn(state.isExpanded, order: 1)
                 NotchMirrorButton(size: utilitySize, isActive: $state.isMirrorOpen)
                     .popIn(state.isExpanded, order: 2)
+                #if DEBUG
+                if bluetoothStore.proposal == .a || bluetoothStore.proposal == .b {
+                    Button {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+                            bluetoothStore.panelOpen.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "bluetooth")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: utilitySize, height: utilitySize)
+                    }
+                    .buttonStyle(NotchPressStyle())
+                    .popIn(state.isExpanded, order: 3)
+                }
+                #endif
                 NotchSettingsButton(size: utilitySize)
                     .popIn(state.isExpanded, order: 3)
             }

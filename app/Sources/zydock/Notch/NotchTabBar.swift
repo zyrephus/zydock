@@ -75,6 +75,9 @@ struct NotchTabBar: View {
     var appear: Bool = true
     @ObservedObject var registry: ModuleRegistry = .shared
     @Environment(\.notchTiming) private var timing
+    #if DEBUG
+    @ObservedObject private var bluetooth = BluetoothProposalStore.shared
+    #endif
 
     /// The panel changes size with the tab, so the change runs in a spring.
     private var animatedSelection: Binding<String> {
@@ -87,6 +90,36 @@ struct NotchTabBar: View {
     }
 
     var body: some View {
+        #if DEBUG
+        HStack(spacing: Layout.tabSegmentSpacing) {
+            GlassTabSwitcher(
+                title: "Tab", options: registry.tabs.map(\.id), selection: animatedSelection,
+                segmentWidth: Layout.notchTabWidth,
+                itemIdentifier: { "notch.tab.\($0)" }
+            ) { id in
+                if let tab = registry.tabs.first(where: { $0.id == id }) {
+                    Image(systemName: tab.icon)
+                        .accessibilityLabel(tab.title)
+                }
+            }
+            .accessibilityIdentifier("notch.tabBar")
+            if bluetooth.proposal == .b {
+                Button {
+                    bluetooth.panelOpen.toggle()
+                } label: {
+                    Image(systemName: "bluetooth")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .frame(width: Layout.notchTabWidth)
+                        .frame(minHeight: 24)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(NotchPressStyle())
+                .accessibilityLabel("Bluetooth proposal tab")
+            }
+        }
+        .popIn(appear)
+        #else
         GlassTabSwitcher(
             title: "Tab", options: registry.tabs.map(\.id), selection: animatedSelection,
             segmentWidth: Layout.notchTabWidth,
@@ -99,6 +132,7 @@ struct NotchTabBar: View {
         }
         .accessibilityIdentifier("notch.tabBar")
         .popIn(appear)
+        #endif
     }
 }
 
