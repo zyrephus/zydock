@@ -24,6 +24,11 @@ final class NotchState: ObservableObject {
     @Published var timing = NotchTiming()
     @Published var skipBump: CGFloat = 0
 
+    #if DEBUG
+    @Published var labBluetoothVisible = false
+    @Published var labBluetoothProposal: BluetoothProposal = .a
+    #endif
+
     enum LabMode {
         case scripted, mouse
     }
@@ -74,6 +79,15 @@ final class NotchState: ObservableObject {
     }
 
     func expandedSize(notchWidth: CGFloat) -> CGSize {
+        #if DEBUG
+        if labBluetoothVisible {
+            switch labBluetoothProposal {
+            case .a: return CGSize(width: 600, height: 210)
+            case .b: return CGSize(width: 550, height: 170)
+            case .c: return CGSize(width: 470, height: 160)
+            }
+        }
+        #endif
         let preferred = selectedTabID == "tray" && ModuleRegistry.shared.isEnabled("tray")
             ? Layout.trayExpandedSize
             : Layout.expandedSize

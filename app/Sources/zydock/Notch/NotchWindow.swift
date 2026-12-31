@@ -652,6 +652,11 @@ private final class NotchGlassWindow: NSWindow {
 
 #if DEBUG
 extension NotchWindow {
+    func setBluetoothProposalPreview(_ visible: Bool) {
+        state.labBluetoothVisible = visible
+        snapLabDock(expanded: visible, tab: "home", timing: state.timing, mode: visible ? .mouse : .scripted)
+    }
+
     func beginAnimationLab() -> AnimationLabPlacement? {
         guard panel != nil, labSnapshot == nil else { return nil }
         labSnapshot = LabSnapshot(pinned: pinned, expanded: isExpanded, tab: state.selectedTabID)
