@@ -136,44 +136,47 @@ final class NotchWindow {
         DistributedNotificationCenter.default().addObserver(
             forName: debugNotification, object: nil, queue: .main
         ) { [weak self] note in
-            guard let self, let command = note.object as? String else { return }
-            switch command {
-            case "lab:end":
-                self.endAnimationLab()
-                return
-            case "lab:openClose":
-                self.triggerDebugLabPreset(.openClose)
-                return
-            case "lab:switchTabs":
-                self.triggerDebugLabPreset(.switchTabs)
-                return
-            case "lab:reopen":
-                self.triggerDebugLabPreset(.reopen)
-                return
-            case "surface:black":
-                UserDefaults.standard.set(NotchBackground.black.rawValue, forKey: NotchBackground.key)
-                return
-            case "surface:liquidGlass":
-                UserDefaults.standard.set(NotchBackground.liquidGlass.rawValue, forKey: NotchBackground.key)
-                return
-            default:
-                break
-            }
-            guard self.state.labMode == nil else { return }
-            switch command {
-            case "toggle":
-                self.togglePinned()
-            case "open":
-                self.pinned = true
-                if !self.isExpanded { self.expand() }
-            case "close":
-                self.pinned = false
-                if self.isExpanded { self.collapse() }
-            case "settings":
-                SettingsWindowController.shared.show()
-            default:
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                    self.state.selectedTabID = command
+            guard let command = note.object as? String else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch command {
+                case "lab:end":
+                    self.endAnimationLab()
+                    return
+                case "lab:openClose":
+                    self.triggerDebugLabPreset(.openClose)
+                    return
+                case "lab:switchTabs":
+                    self.triggerDebugLabPreset(.switchTabs)
+                    return
+                case "lab:reopen":
+                    self.triggerDebugLabPreset(.reopen)
+                    return
+                case "surface:black":
+                    UserDefaults.standard.set(NotchBackground.black.rawValue, forKey: NotchBackground.key)
+                    return
+                case "surface:liquidGlass":
+                    UserDefaults.standard.set(NotchBackground.liquidGlass.rawValue, forKey: NotchBackground.key)
+                    return
+                default:
+                    break
+                }
+                guard self.state.labMode == nil else { return }
+                switch command {
+                case "toggle":
+                    self.togglePinned()
+                case "open":
+                    self.pinned = true
+                    if !self.isExpanded { self.expand() }
+                case "close":
+                    self.pinned = false
+                    if self.isExpanded { self.collapse() }
+                case "settings":
+                    SettingsWindowController.shared.show()
+                default:
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                        self.state.selectedTabID = command
+                    }
                 }
             }
         }
