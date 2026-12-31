@@ -17,6 +17,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
         let view = OnboardingView(
             isReplay: isReplay,
+            onRequestCalendar: { [weak self] in self?.requestCalendarAccess() },
             onComplete: { [weak self] in
                 self?.finishOnboarding()
             }
@@ -25,6 +26,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         let host = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: host)
         window.title = "Welcome to zydock"
+        window.setAccessibilityIdentifier("onboarding.window")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.styleMask = [.titled, .closable, .fullSizeContentView]
@@ -37,6 +39,24 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
+    }
+
+    private func requestCalendarAccess() {
+        guard let window else { return }
+        PermissionsManager.shared.requestCalendar { [weak self, weak window] in
+            self?.bringToFront(window)
+            // macOS can briefly reactivate the previous regular app as the TCC dialog tears down.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak window] in
+                self?.bringToFront(window)
+            }
+        }
+    }
+
+    private func bringToFront(_ target: NSWindow?) {
+        guard let target, window === target, target.isVisible else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        target.makeKeyAndOrderFront(nil)
+        target.orderFrontRegardless()
     }
 
     private func finishOnboarding() {

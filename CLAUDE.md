@@ -1,18 +1,17 @@
 # zydock
 
-macOS notch widget that monitors Claude Code sessions via hooks + Go daemon + SwiftUI.
+SwiftUI macOS notch widget that monitors coding-agent sessions through a local HTTP hook server.
 
 ## Build & Run
 
 ```bash
-# Kill existing instance + daemon, rebuild, and relaunch
-killall zydockd zydock 2>/dev/null; make run
+# Quit the existing app, rebuild, and relaunch
+killall zydock 2>/dev/null; make run
 ```
 
 ## Project Structure
 
 - `app/` — SwiftUI macOS app (XcodeGen project)
-- `daemon/` — Go WebSocket daemon (`zydockd`), built automatically as a post-build script
 - `hooks/` — Claude Code hook scripts
 
 ## Layout
@@ -27,5 +26,4 @@ These look like different numbers but produce the same visual gap: `Layout.horiz
 ## Notes
 
 - Uses XcodeGen (`project.yml`) to generate `zydock.xcodeproj` — `make build` runs `xcodegen generate` first
-- The Go daemon is embedded inside the `.app` bundle at `Contents/MacOS/zydockd`
 - App runs as a background agent (no dock icon) via `LSUIElement: YES`

@@ -11,8 +11,10 @@ enum TemperatureUnit: String, CaseIterable, Identifiable {
     var label: String { self == .fahrenheit ? "°F" : "°C" }
 }
 
+@MainActor
 struct WeatherBadge: View {
     @ObservedObject var weather: WeatherManager
+    @ObservedObject private var permissions = PermissionsManager.shared
     @AppStorage("weatherUnit") private var unitRaw: String = TemperatureUnit.fahrenheit.rawValue
 
     private var unit: TemperatureUnit {
@@ -27,7 +29,7 @@ struct WeatherBadge: View {
     }
 
     var body: some View {
-        switch weather.authorization {
+        switch permissions.location {
         case .authorized:
             if let snap = weather.snapshot {
                 Button(action: { weather.refresh() }) {
@@ -49,51 +51,39 @@ struct WeatherBadge: View {
                 .help(snap.description)
                 .transition(.opacity)
             }
-        case .notDetermined:
-            Button(action: { weather.requestAccess() }) {
+        case .notDetermined, .denied:
+            Button(action: { permissions.requestLocation() }) {
                 Image(systemName: "location.circle")
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.55))
             }
             .buttonStyle(NotchPressStyle())
-            .help("Enable location for weather")
-        case .denied:
-            EmptyView()
+            .disabled(permissions.locationPrompt == .requesting)
+            .help(permissions.locationPrompt == .openSettings || permissions.location == .denied
+                  ? "Open Location Services settings" : "Enable location for weather")
         }
     }
 }
 
 @MainActor
-final class WeatherManager: NSObject, ObservableObject {
-    enum Authorization {
-        case notDetermined
-        case denied
-        case authorized
-    }
-
+final class WeatherManager: ObservableObject {
     struct Snapshot {
         var symbolName: String
         var temperatureC: Double
         var description: String
     }
 
-    @Published private(set) var authorization: Authorization = .notDetermined
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var isLoading = false
 
-    private let locationManager = CLLocationManager()
+    private let permissions = PermissionsManager.shared
+    private var locationSubscriptions: Set<AnyCancellable> = []
+    private var hadLocationAccess = false
     private var refreshTimer: Timer?
     private var permissionObserver: NSObjectProtocol?
     private var didStart = false
     private var lastCoordinate: CLLocationCoordinate2D?
     private var inFlight: Task<Void, Never>?
-
-    override init() {
-        super.init()
-        locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyKilometer
-        updateAuthorization()
-    }
 
     deinit {
         if let permissionObserver {
@@ -104,71 +94,51 @@ final class WeatherManager: NSObject, ObservableObject {
 
     // MARK: - Lifecycle
 
-    func start(promptIfNeeded: Bool = true) {
+    func start() {
         guard !didStart else { return }
         didStart = true
+
+        permissions.weatherLocations.sink { [weak self] coordinate in
+            guard let self else { return }
+            self.lastCoordinate = coordinate
+            self.fetch(for: coordinate)
+        }
+        .store(in: &locationSubscriptions)
+
+        permissions.weatherLocationFailures.sink { [weak self] in
+            guard let self, self.permissions.location == .authorized,
+                  let coordinate = self.lastCoordinate else { return }
+            self.fetch(for: coordinate)
+        }
+        .store(in: &locationSubscriptions)
 
         permissionObserver = NotificationCenter.default.addObserver(
             forName: .zydockPermissionsDidChange, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.updateAuthorization()
-                if self.authorization == .authorized { self.requestLocation() }
-            }
+            Task { @MainActor in self?.updateLocationAccess() }
         }
 
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
 
-        switch authorization {
-        case .notDetermined:
-            if promptIfNeeded {
-                locationManager.requestWhenInUseAuthorization()
-            }
-        case .authorized:
-            requestLocation()
-        case .denied:
-            break
-        }
-    }
-
-    func requestAccess() {
-        if authorization == .denied {
-            openSystemSettings()
-        } else {
-            locationManager.requestWhenInUseAuthorization()
-        }
-    }
-
-    func openSystemSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
-            NSWorkspace.shared.open(url)
-        }
+        updateLocationAccess()
     }
 
     func refresh() {
-        guard authorization == .authorized else { return }
-        requestLocation()
+        permissions.requestWeatherLocation()
     }
 
-    private func requestLocation() {
-        locationManager.requestLocation()
-    }
-
-    // MARK: - Authorization
-
-    private func updateAuthorization() {
-        switch locationManager.authorizationStatus {
-        case .notDetermined:
-            authorization = .notDetermined
-        case .restricted, .denied:
-            authorization = .denied
-        case .authorized, .authorizedAlways, .authorizedWhenInUse:
-            authorization = .authorized
-        @unknown default:
-            authorization = .notDetermined
+    private func updateLocationAccess() {
+        let authorized = permissions.location == .authorized
+        guard authorized != hadLocationAccess else { return }
+        hadLocationAccess = authorized
+        if authorized {
+            refresh()
+        } else {
+            inFlight?.cancel()
+            lastCoordinate = nil
+            snapshot = nil
         }
     }
 
@@ -196,7 +166,8 @@ final class WeatherManager: NSObject, ObservableObject {
                     temperatureC: decoded.current.temperature_2m,
                     description: desc
                 )
-                await MainActor.run { self?.snapshot = snap }
+                guard !Task.isCancelled, let self, self.permissions.location == .authorized else { return }
+                self.snapshot = snap
             } catch {
                 // Keep previous snapshot on transient errors.
             }
@@ -247,32 +218,6 @@ final class WeatherManager: NSObject, ObservableObject {
         case 95: return "Thunderstorm"
         case 96, 99: return "Thunderstorm w/ hail"
         default: return "Unknown"
-        }
-    }
-}
-
-// MARK: - CLLocationManagerDelegate
-
-extension WeatherManager: CLLocationManagerDelegate {
-    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        Task { @MainActor in
-            updateAuthorization()
-            if authorization == .authorized { requestLocation() }
-        }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let coord = locations.last?.coordinate else { return }
-        Task { @MainActor in
-            lastCoordinate = coord
-            fetch(for: coord)
-        }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // If we have a cached coordinate, just retry the fetch silently.
-        Task { @MainActor in
-            if let coord = lastCoordinate { fetch(for: coord) }
         }
     }
 }

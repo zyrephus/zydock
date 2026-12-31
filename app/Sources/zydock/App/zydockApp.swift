@@ -13,6 +13,7 @@ struct zydockApp: App {
     }
 }
 
+@MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     var notchWindow: NotchWindow?
 
@@ -21,8 +22,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // exist. The only hotkey is the user-configurable toggle.
         NSApp.mainMenu = NSMenu()
 
-        HookInstaller.installIfNeeded()
-        HookServer.shared.start()
+        let isUITest: Bool = {
+            #if DEBUG
+            return Foundation.ProcessInfo.processInfo.environment["ZYDOCK_UI_TEST"] == "1"
+            #else
+            return false
+            #endif
+        }()
+
+        if !isUITest {
+            AgentIntegrations.shared.prepareForLaunch()
+            HookServer.shared.setTrackingEnabled(ModuleRegistry.shared.isEnabled(ClaudeCodeModule().id))
+            HookServer.shared.start()
+        }
 
         notchWindow = NotchWindow()
         notchWindow?.show()
@@ -30,15 +42,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AnimationLabWindowController.shared.notch = notchWindow
         #endif
 
-        HotkeyManager.shared.onTrigger = { [weak self] in
-            self?.notchWindow?.togglePinned()
+        if !isUITest {
+            HotkeyManager.shared.onTrigger = { [weak self] in
+                self?.notchWindow?.togglePinned()
+            }
+            HotkeyManager.shared.start()
         }
-        HotkeyManager.shared.start()
 
         if !OnboardingState.hasCompleted {
             DispatchQueue.main.async {
                 OnboardingWindowController.shared.show()
             }
+        } else if AgentIntegrations.shared.consumeUpgradeNotice() {
+            DispatchQueue.main.async {
+                Self.showAgentUpgradeNotice()
+            }
+        }
+    }
+
+    private static func showAgentUpgradeNotice() {
+        let alert = NSAlert()
+        alert.messageText = "Choose which coding agents to connect"
+        alert.informativeText = "Zydock removed its older automatic connections where possible. You can reconnect agents or retry cleanup in Integrations."
+        alert.addButton(withTitle: "Open Integrations")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            SettingsWindowController.shared.show(pane: .integrations)
         }
     }
 
