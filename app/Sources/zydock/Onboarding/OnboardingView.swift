@@ -34,7 +34,6 @@ struct OnboardingView: View {
                     onboardingPage(readyStep, index: 2, width: geometry.size.width, height: geometry.size.height)
                 }
                 .offset(x: -pagePosition * geometry.size.width)
-                .animation(.spring(response: 0.3, dampingFraction: 0.86), value: pagePosition)
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
                 .clipped()
             }
@@ -73,6 +72,7 @@ struct OnboardingView: View {
             .frame(width: width, height: height)
             .opacity(1 - min(distance * 0.22, 0.22))
             .allowsHitTesting(index == step)
+            .disabled(index != step)
             .accessibilityHidden(index != step)
     }
 
