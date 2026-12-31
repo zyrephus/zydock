@@ -3,17 +3,12 @@ import AppKit
 
 @MainActor
 struct OnboardingView: View {
-    private enum NavigationDirection {
-        case forward
-        case backward
-    }
-
     var isReplay: Bool = false
     var onRequestCalendar: () -> Void
     var onComplete: () -> Void
 
     @State private var step: Int = 0
-    @State private var navigationDirection: NavigationDirection = .forward
+    @State private var pagePosition: CGFloat = 0
     @State private var selectedAgents: Set<CodingAgent> = []
     @ObservedObject private var integrations = AgentIntegrations.shared
 
@@ -32,18 +27,16 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                switch step {
-                case 0:
-                    welcomeStep
-                        .transition(stepTransition)
-                case 1:
-                    quickSetupStep
-                        .transition(stepTransition)
-                default:
-                    readyStep
-                        .transition(stepTransition)
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    onboardingPage(welcomeStep, index: 0, width: geometry.size.width, height: geometry.size.height)
+                    onboardingPage(quickSetupStep, index: 1, width: geometry.size.width, height: geometry.size.height)
+                    onboardingPage(readyStep, index: 2, width: geometry.size.width, height: geometry.size.height)
                 }
+                .offset(x: -pagePosition * geometry.size.width)
+                .animation(.spring(response: 0.3, dampingFraction: 0.86), value: pagePosition)
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+                .clipped()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 32)
@@ -68,13 +61,29 @@ struct OnboardingView: View {
         }
     }
 
-    private var stepTransition: AnyTransition {
-        let insertionEdge: Edge = navigationDirection == .forward ? .trailing : .leading
-        let removalEdge: Edge = navigationDirection == .forward ? .leading : .trailing
-        return .asymmetric(
-            insertion: .move(edge: insertionEdge).combined(with: .opacity),
-            removal: .move(edge: removalEdge).combined(with: .opacity)
-        )
+    private func onboardingPage<Content: View>(
+        _ content: Content,
+        index: Int,
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        let distance = abs(CGFloat(index) - pagePosition)
+
+        return content
+            .frame(width: width, height: height)
+            .opacity(1 - min(distance * 0.22, 0.22))
+            .allowsHitTesting(index == step)
+            .accessibilityHidden(index != step)
+    }
+
+    private func navigate(to destination: Int) {
+        let nextStep = min(max(destination, 0), totalSteps - 1)
+        guard nextStep != step else { return }
+
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+            step = nextStep
+            pagePosition = CGFloat(nextStep)
+        }
     }
 
     // MARK: - Step 1: Welcome
@@ -272,7 +281,7 @@ struct OnboardingView: View {
                 HStack {
                     Button("Skip") {
                         selectedAgents.removeAll()
-                        withAnimation(.easeInOut(duration: 0.25)) { step += 1 }
+                        navigate(to: step + 1)
                     }
                     .buttonStyle(ZydockActionButtonStyle())
 
@@ -369,10 +378,7 @@ struct OnboardingView: View {
                 .accessibilityIdentifier("onboarding.skip")
             } else {
                 Button("Back") {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-                        navigationDirection = .backward
-                        step -= 1
-                    }
+                    navigate(to: step - 1)
                 }
                 .buttonStyle(ZydockActionButtonStyle())
                 .accessibilityIdentifier("onboarding.back")
@@ -394,10 +400,7 @@ struct OnboardingView: View {
 
             if step < totalSteps - 1 {
                 Button("Continue") {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-                        navigationDirection = .forward
-                        step += 1
-                    }
+                    navigate(to: step + 1)
                 }
                 .buttonStyle(ZydockActionButtonStyle(prominent: true))
                 .accessibilityIdentifier("onboarding.continue")
