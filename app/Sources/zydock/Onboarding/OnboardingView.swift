@@ -4,6 +4,7 @@ import AppKit
 @MainActor
 struct OnboardingView: View {
     var isReplay: Bool = false
+    var onRequestCalendar: () -> Void
     var onComplete: () -> Void
 
     @State private var step: Int = 0
@@ -141,7 +142,7 @@ struct OnboardingView: View {
                 ) {
                     permissionControl(
                         status: permissions.calendar,
-                        onAllow: { permissions.requestCalendar() },
+                        onAllow: onRequestCalendar,
                         onOpenSettings: { permissions.openCalendarSettings() }
                     )
                 }

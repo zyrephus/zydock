@@ -52,7 +52,8 @@ final class PermissionsManager: NSObject, ObservableObject {
 
     static let filesRequestedKey = "filesPermissionRequested"
 
-    private let eventStore = EKEventStore()
+    let calendarEventStore = EKEventStore()
+    private var isRequestingCalendarAccess = false
     private let locationManager = CLLocationManager()
     private var didRequestLocationPrompt = false
     private var locationPromptTimeout: Task<Void, Never>?
@@ -88,16 +89,13 @@ final class PermissionsManager: NSObject, ObservableObject {
         let prevFiles = files
         let prevAuto = automation
 
-        let nextCal = currentCalendarStatus()
         let nextCam = currentCameraStatus()
         let nextFiles = currentFilesStatus()
         let nextAuto = currentAutomationStatus()
 
         // Guard against transient TCC cache lag right after granting a permission,
         // where macOS briefly reports .notDetermined before settling on .authorized.
-        if !(prevCal == .authorized && nextCal == .notDetermined) {
-            calendar = nextCal
-        }
+        refreshCalendarAuthorization()
         let locationChanged = refreshLocationStatus()
         if !(prevCam == .authorized && nextCam == .notDetermined) {
             camera = nextCam
@@ -116,23 +114,27 @@ final class PermissionsManager: NSObject, ObservableObject {
 
     // MARK: - Calendar
 
-    func requestCalendar() {
+    func requestCalendar(onComplete: (() -> Void)? = nil) {
         if calendar == .denied {
             openCalendarSettings()
             return
         }
+        guard calendar == .notDetermined, !isRequestingCalendarAccess else { return }
+        isRequestingCalendarAccess = true
         Task {
-            let granted: Bool
-            if #available(macOS 14, *) {
-                granted = (try? await eventStore.requestFullAccessToEvents()) ?? false
-            } else {
-                granted = await withCheckedContinuation { cont in
-                    eventStore.requestAccess(to: .event) { ok, _ in cont.resume(returning: ok) }
-                }
-            }
+            let granted = (try? await calendarEventStore.requestFullAccessToEvents()) ?? false
+            isRequestingCalendarAccess = false
             calendar = granted ? .authorized : currentCalendarStatus()
             NotificationCenter.default.post(name: .zydockPermissionsDidChange, object: nil)
+            onComplete?()
         }
+    }
+
+    func refreshCalendarAuthorization() {
+        let status = currentCalendarStatus()
+        // EventKit can briefly report .notDetermined after a successful request.
+        guard status != calendar, !(calendar == .authorized && status == .notDetermined) else { return }
+        calendar = status
     }
 
     func openCalendarSettings() {
