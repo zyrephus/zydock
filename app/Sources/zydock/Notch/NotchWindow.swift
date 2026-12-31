@@ -11,6 +11,8 @@ final class NotchWindow: NSObject, NSSharingServiceDelegate {
     private var glassHost: NSHostingView<NotchGlassBackdrop>?
     private var airDropService: NSSharingService?
     private var wasPinnedBeforeAirDrop: Bool?
+    private var airDropTimeout: DispatchWorkItem?
+    private let airDropHoldTimeout: TimeInterval = 20
 
     private var screenFrame: NSRect = .zero
     private var positionOverride: CGPoint?
@@ -224,6 +226,8 @@ final class NotchWindow: NSObject, NSSharingServiceDelegate {
     }
 
     deinit {
+        airDropTimeout?.cancel()
+        airDropService?.delegate = nil
         if let m = globalMonitor { NSEvent.removeMonitor(m) }
         if let m = localMonitor { NSEvent.removeMonitor(m) }
         if let o = screenObserver { NotificationCenter.default.removeObserver(o) }
@@ -575,7 +579,14 @@ final class NotchWindow: NSObject, NSSharingServiceDelegate {
     }
 
     func togglePinned() {
-        guard state.labMode == nil, wasPinnedBeforeAirDrop == nil else { return }
+        guard state.labMode == nil else { return }
+        if wasPinnedBeforeAirDrop != nil {
+            airDropTimeout?.cancel()
+            airDropTimeout = nil
+            wasPinnedBeforeAirDrop = nil
+            airDropService?.delegate = nil
+            airDropService = nil
+        }
         pinned.toggle()
         if pinned {
             if !isExpanded { expand() }
@@ -585,35 +596,57 @@ final class NotchWindow: NSObject, NSSharingServiceDelegate {
     }
 
     private func shareViaAirDrop(_ urls: [URL]) {
-        guard !urls.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
-        wasPinnedBeforeAirDrop = pinned
+        guard !urls.isEmpty,
+              let service = NSSharingService(named: .sendViaAirDrop),
+              service.canPerform(withItems: urls) else { return }
+        if wasPinnedBeforeAirDrop == nil {
+            wasPinnedBeforeAirDrop = pinned
+        }
         if !pinned { pinned = true }
         if !isExpanded {
             expand(tab: "tray")
         } else {
             state.selectedTabID = "tray"
         }
+        airDropService?.delegate = nil
         service.delegate = self
         airDropService = service
+        scheduleAirDropTimeout(for: service)
         service.perform(withItems: urls)
     }
 
+    private func scheduleAirDropTimeout(for service: NSSharingService) {
+        airDropTimeout?.cancel()
+        let item = DispatchWorkItem { [weak self, weak service] in
+            guard let self, let service, self.airDropService === service else { return }
+            self.finishAirDropHandoff()
+        }
+        airDropTimeout = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + airDropHoldTimeout, execute: item)
+    }
+
     func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        guard sharingService === airDropService else { return }
         finishAirDropHandoff()
     }
 
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+        guard sharingService === airDropService else { return }
         finishAirDropHandoff()
     }
 
     private func finishAirDropHandoff() {
-        guard let wasPinnedBeforeAirDrop else { return }
-        self.wasPinnedBeforeAirDrop = nil
+        airDropTimeout?.cancel()
+        airDropTimeout = nil
         airDropService?.delegate = nil
         airDropService = nil
+        guard let wasPinnedBeforeAirDrop else { return }
+        self.wasPinnedBeforeAirDrop = nil
         if !wasPinnedBeforeAirDrop {
             pinned = false
-            collapse()
+            if !expandedHoverZone.contains(NSEvent.mouseLocation) {
+                collapse()
+            }
         }
     }
 

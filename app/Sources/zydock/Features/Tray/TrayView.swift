@@ -157,13 +157,13 @@ struct TrayView: View {
                 .offset(x: -4, y: -4)
                 .transition(.opacity.combined(with: .scale(scale: 0.7)))
             }
-
+        }
+        .overlay(alignment: .bottomTrailing) {
             if hoveredItemID == item.id && copiedItemID != item.id && canShareViaAirDrop(item) {
                 shareBadge {
                     guard let url = trayManager.fileURLForAirDrop(item) else { return }
                     shareViaAirDrop([url])
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .offset(x: -4, y: -18)
                 .transition(.opacity.combined(with: .scale(scale: 0.7)))
             }
@@ -350,7 +350,9 @@ struct TrayView: View {
     }
 
     private func canShareViaAirDrop(_ item: TrayItem) -> Bool {
-        item.fileURL != nil || item.rawData != nil
+        if item.fileURL != nil { return true }
+        if case .image = item.kind, item.rawData != nil { return true }
+        return false
     }
 
     // MARK: - Shared

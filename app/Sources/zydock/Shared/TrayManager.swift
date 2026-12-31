@@ -321,7 +321,10 @@ final class TrayManager: ObservableObject {
 
     func fileURLForAirDrop(_ item: TrayItem) -> URL? {
         if let url = item.fileURL, FileManager.default.fileExists(atPath: url.path) { return url }
-        if case .image = item.kind, let data = item.rawData { return writeCachedImage(data: data) }
+        if case .image = item.kind, let data = item.rawData, let url = writeCachedImage(data: data) {
+            item.kind = .fileURL(url)
+            return url
+        }
         return nil
     }
 

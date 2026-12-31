@@ -139,7 +139,7 @@ struct NotchView: View {
 
                             airDropDropZone
                                 .frame(width: max(0, (geometry.size.width - 8) * 0.3))
-                                .onDrop(of: [.fileURL, .image], isTargeted: $state.isAirDropDropTargeted) { providers in
+                                .onDrop(of: [.fileURL, .image], isTargeted: airDropTarget) { providers in
                                     guard state.labMode == nil, let tray = trayController.trayManager else { return false }
                                     return tray.prepareAirDropURLs(from: providers) { urls in
                                         requestAirDrop(urls)
@@ -154,6 +154,9 @@ struct NotchView: View {
             }
             .frame(width: shapeWidth, height: shapeHeight)
             .onChange(of: state.isTrayDropTargeted) { targeted in
+                if targeted && trayEnabled { state.selectedTabID = "tray" }
+            }
+            .onChange(of: state.isAirDropDropTargeted) { _, targeted in
                 if targeted && trayEnabled { state.selectedTabID = "tray" }
             }
             .onChange(of: state.isFileDragging) { dragging in
@@ -217,6 +220,15 @@ struct NotchView: View {
             get: { state.isTrayDropTargeted },
             set: { targeted in
                 if state.labMode != .scripted { state.isTrayDropTargeted = targeted }
+            }
+        )
+    }
+
+    private var airDropTarget: Binding<Bool> {
+        Binding(
+            get: { state.isAirDropDropTargeted },
+            set: { targeted in
+                if state.labMode != .scripted { state.isAirDropDropTargeted = targeted }
             }
         )
     }
