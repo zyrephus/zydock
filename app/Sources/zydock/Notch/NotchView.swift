@@ -18,6 +18,9 @@ struct NotchView: View {
     @StateObject private var ccController = ClaudeCodeController()
     @StateObject private var trayController = TrayController()
     @ObservedObject private var registry: ModuleRegistry = .shared
+    #if DEBUG
+    @ObservedObject private var bluetoothStore = BluetoothProposalStore.shared
+    #endif
 
     private let shapeSideInset: CGFloat = Layout.shapeInset
 
@@ -99,6 +102,15 @@ struct NotchView: View {
                     .frame(width: shapeWidth, height: shapeHeight, alignment: .top)
                     .clipShape(NotchShape(bottomCornerRadius: state.isExpanded ? Layout.expandedBottomCornerRadius : Layout.bottomCornerRadius))
                     .allowsHitTesting(state.isExpanded)
+                    #if DEBUG
+                    .overlay {
+                        if state.labBluetoothVisible {
+                            BluetoothNotchSandbox(compact: BluetoothProposalStore.shared.proposal == .c)
+                                .frame(width: expandedWidth, height: expandedHeight)
+                                .padding(.top, notchHeight)
+                        }
+                    }
+                    #endif
             }
             .overlay(alignment: .top) {
                 ZStack {
@@ -127,6 +139,15 @@ struct NotchView: View {
                         }
                 }
             }
+            #if DEBUG
+            .overlay(alignment: .top) {
+                if bluetoothStore.peekVisible {
+                    BluetoothPeekCard()
+                        .padding(.top, notchHeight)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            #endif
             .frame(width: shapeWidth, height: shapeHeight)
             .onChange(of: state.isTrayDropTargeted) { targeted in
                 if targeted && trayEnabled { state.selectedTabID = "tray" }
@@ -163,6 +184,14 @@ struct NotchView: View {
                     state.isMirrorOpen = false
                 }
             }
+            #if DEBUG
+            .onChange(of: bluetoothStore.panelOpen) { _, isOpen in
+                state.labBluetoothVisible = isOpen
+            }
+            .onChange(of: bluetoothStore.proposal) { _, proposal in
+                state.labBluetoothProposal = proposal
+            }
+            #endif
             .onChange(of: state.selectedTabID) { _ in
                 if state.isMirrorOpen { state.isMirrorOpen = false }
             }
@@ -377,6 +406,21 @@ struct NotchView: View {
                     .popIn(state.isExpanded, order: 1)
                 NotchMirrorButton(size: utilitySize, isActive: $state.isMirrorOpen)
                     .popIn(state.isExpanded, order: 2)
+                #if DEBUG
+                if bluetoothStore.proposal == .a || bluetoothStore.proposal == .b {
+                    Button {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+                            bluetoothStore.panelOpen.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "bluetooth")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: utilitySize, height: utilitySize)
+                    }
+                    .buttonStyle(NotchPressStyle())
+                    .popIn(state.isExpanded, order: 3)
+                }
+                #endif
                 NotchSettingsButton(size: utilitySize)
                     .popIn(state.isExpanded, order: 3)
             }
