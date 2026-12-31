@@ -23,7 +23,7 @@ struct MusicWaveView: View {
         .onAppear {
             animating = isPlaying
         }
-        .onChange(of: isPlaying) { playing in
+        .onChange(of: isPlaying) { _, playing in
             animating = playing
         }
     }
