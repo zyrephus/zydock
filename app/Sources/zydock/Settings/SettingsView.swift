@@ -123,6 +123,10 @@ struct SettingsView: View {
     private func sidebarItem(_ pane: SettingsPane) -> some View {
         let isSelected = selectedPane == pane
         return Button {
+            if let event = NSApp.currentEvent,
+               event.type == .leftMouseDown || event.type == .leftMouseUp {
+                focusedPane = nil
+            }
             withAnimation(.easeOut(duration: 0.14)) {
                 selectedPane = pane
             }
@@ -458,11 +462,9 @@ private struct AppearanceSettingsPane: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(ZydockChrome.primaryText)
-                    }
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(ZydockChrome.primaryText)
                     Spacer(minLength: 6)
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 16))
@@ -798,11 +800,11 @@ private struct ModulesSettingsPane: View {
         }
     }
 
-    private func description(for moduleID: String) -> String {
+    private func description(for moduleID: String) -> String? {
         switch moduleID {
         case "tray": return "Drop files and images into the notch, pin items, and browse clipboard history."
         case "claudeCode": return "Live coding session status, permission alerts, and completion peeks."
-        case "system": return ""
+        case "system": return nil
         default: return "Enable this tab in the expanded notch."
         }
     }
@@ -1136,17 +1138,17 @@ private struct UpdateStatusCard: View {
         }
     }
 
-    private var updateSubtitle: String {
+    private var updateSubtitle: String? {
         switch updater.state {
         case .available, .upToDate, .checking, .downloading, .installing:
-            return ""
+            return nil
         case .error(let msg):
             return msg
         case .idle:
             if let last = updater.lastChecked {
                 return "Last checked \(last.formatted(.relative(presentation: .named)))."
             }
-            return ""
+            return nil
         }
     }
 
