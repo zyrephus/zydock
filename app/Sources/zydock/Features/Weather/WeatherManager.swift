@@ -32,7 +32,7 @@ struct WeatherBadge: View {
         switch permissions.location {
         case .authorized:
             if let snap = weather.snapshot {
-                Button(action: { weather.refresh() }) {
+                Button(action: { openWeatherApp() }) {
                     HStack(spacing: 5) {
                         Image(systemName: snap.symbolName)
                             .symbolRenderingMode(.multicolor)
@@ -49,6 +49,11 @@ struct WeatherBadge: View {
                 }
                 .buttonStyle(NotchPressStyle())
                 .help(snap.description)
+                .contextMenu {
+                    Button("Refresh Weather", systemImage: "arrow.clockwise") {
+                        weather.refresh()
+                    }
+                }
                 .transition(.opacity)
             }
         case .notDetermined, .denied:
@@ -62,6 +67,14 @@ struct WeatherBadge: View {
             .help(permissions.locationPrompt == .openSettings || permissions.location == .denied
                   ? "Open Location Services settings" : "Enable location for weather")
         }
+    }
+
+    private func openWeatherApp() {
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.weather") else {
+            return
+        }
+
+        NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
     }
 }
 
