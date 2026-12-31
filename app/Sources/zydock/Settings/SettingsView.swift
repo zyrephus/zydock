@@ -35,6 +35,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 @MainActor
 struct SettingsView: View {
     @State private var selectedPane: SettingsPane = .general
+    @FocusState private var focusedPane: SettingsPane?
     @ObservedObject private var updater: UpdateManager = .shared
 
     static func makeHostingController() -> NSHostingController<SettingsView> {
@@ -146,8 +147,17 @@ struct SettingsView: View {
                     .fill(isSelected ? Color.white.opacity(0.11) : Color.clear)
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                if focusedPane == pane {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.72), lineWidth: 1.5)
+                        .padding(1)
+                }
+            }
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .focused($focusedPane, equals: pane)
     }
 
     // MARK: - Detail Pane
@@ -155,15 +165,10 @@ struct SettingsView: View {
     private var detailPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(selectedPane.title)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(ZydockChrome.primaryText)
-                    Text(paneSubtitle)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(ZydockChrome.secondaryText)
-                }
-                .padding(.bottom, 2)
+                Text(selectedPane.title)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(ZydockChrome.primaryText)
+                    .padding(.bottom, 2)
 
                 switch selectedPane {
                 case .general: GeneralSettingsPane()
@@ -180,15 +185,6 @@ struct SettingsView: View {
         .scrollIndicators(.hidden)
     }
 
-    private var paneSubtitle: String {
-        switch selectedPane {
-        case .general: return "Startup, shortcuts, behavior, and software updates."
-        case .appearance: return "Customize how the expanded notch looks on your display."
-        case .modules: return "Enable or disable tabs. Disabled modules stop all background work."
-        case .integrations: return "Connect coding agents and manage macOS permissions."
-        case .about: return "Version information, onboarding, and project links."
-        }
-    }
 }
 
 // MARK: - General Pane
@@ -213,9 +209,7 @@ private struct GeneralSettingsPane: View {
                 SettingsCard {
                     SettingsRow(
                         title: "Launch at Login",
-                        subtitle: loginItem.requiresApproval
-                            ? "Requires approval in macOS Login Items."
-                            : "Start zydock automatically when you log in.",
+                        subtitle: loginItem.requiresApproval ? "Requires approval in macOS Login Items." : nil,
                         icon: "arrow.up.right.circle"
                     ) {
                         HStack(spacing: 8) {
@@ -254,7 +248,6 @@ private struct GeneralSettingsPane: View {
                 SettingsCard {
                     SettingsRow(
                         title: "Toggle Notch",
-                        subtitle: "Pin the notch open or collapse it from anywhere.",
                         icon: "command"
                     ) {
                         HStack(spacing: 8) {
@@ -303,7 +296,6 @@ private struct GeneralSettingsPane: View {
                 SettingsCard {
                     SettingsRow(
                         title: "Default Tab",
-                        subtitle: "Which tab opens each time the notch expands.",
                         icon: "rectangle.topthird.inset.filled"
                     ) {
                         Picker("", selection: $defaultTabID) {
@@ -320,7 +312,6 @@ private struct GeneralSettingsPane: View {
 
                     SettingsRow(
                         title: "Weather Unit",
-                        subtitle: "Temperature scale shown in the top bar.",
                         icon: "thermometer.medium"
                     ) {
                         Picker("", selection: $weatherUnit) {
@@ -382,13 +373,11 @@ private struct AppearanceSettingsPane: View {
                 HStack(spacing: 12) {
                     surfaceOptionCard(
                         background: .liquidGlass,
-                        title: "Liquid Glass",
-                        subtitle: "Translucent macOS 26 lens with soft rim highlights."
+                        title: "Liquid Glass"
                     )
                     surfaceOptionCard(
                         background: .black,
-                        title: "Solid Black",
-                        subtitle: "Pure matte black that blends seamlessly with the bezel."
+                        title: "Solid Black"
                     )
                 }
             }
@@ -398,8 +387,7 @@ private struct AppearanceSettingsPane: View {
                     SettingsSectionHeader(title: "Liquid Glass Tuning")
                     SettingsCard {
                         SettingsRow(
-                            title: "Tint Color",
-                            subtitle: "Color cast blended behind notch content."
+                            title: "Tint Color"
                         ) {
                             ColorPicker("", selection: tintColorBinding, supportsOpacity: false)
                                 .labelsHidden()
@@ -407,13 +395,11 @@ private struct AppearanceSettingsPane: View {
                         SettingsDivider()
                         glassSliderRow(
                             title: "Tint Opacity",
-                            subtitle: "Strength of the glass tint behind notch content.",
                             value: $glassTintOpacity
                         )
                         SettingsDivider()
                         glassSliderRow(
                             title: "Notch Shading",
-                            subtitle: "Dark falloff around the camera housing.",
                             value: $notchShade
                         )
                     }
@@ -426,7 +412,6 @@ private struct AppearanceSettingsPane: View {
                 SettingsCard {
                     SettingsRow(
                         title: "Animation Lab",
-                        subtitle: "Inspect and tune notch springs, timing, and placements.",
                         icon: "wand.and.stars"
                     ) {
                         Button("Open Lab") {
@@ -440,7 +425,7 @@ private struct AppearanceSettingsPane: View {
         }
     }
 
-    private func surfaceOptionCard(background: NotchBackground, title: String, subtitle: String) -> some View {
+    private func surfaceOptionCard(background: NotchBackground, title: String) -> some View {
         let isSelected = notchBackground == background
         return Button {
             withAnimation(.easeOut(duration: 0.16)) {
@@ -483,10 +468,6 @@ private struct AppearanceSettingsPane: View {
                         Text(title)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(ZydockChrome.primaryText)
-                        Text(subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(ZydockChrome.secondaryText)
-                            .lineLimit(2)
                     }
                     Spacer(minLength: 6)
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -507,8 +488,8 @@ private struct AppearanceSettingsPane: View {
         .buttonStyle(.plain)
     }
 
-    private func glassSliderRow(title: String, subtitle: String, value: Binding<Double>) -> some View {
-        SettingsRow(title: title, subtitle: subtitle) {
+    private func glassSliderRow(title: String, value: Binding<Double>) -> some View {
+        SettingsRow(title: title) {
             HStack(spacing: 10) {
                 Slider(value: value, in: 0...1)
                     .labelsHidden()
@@ -559,7 +540,7 @@ private struct ModulesSettingsPane: View {
         switch moduleID {
         case "tray": return "Drop files and images into the notch, pin items, and browse clipboard history."
         case "claudeCode": return "Live coding session status, permission alerts, and completion peeks."
-        case "system": return "Real-time CPU, memory, and system metrics at a glance."
+        case "system": return ""
         default: return "Enable this tab in the expanded notch."
         }
     }
@@ -768,7 +749,6 @@ private struct AboutSettingsPane: View {
                 SettingsCard {
                     SettingsRow(
                         title: "Welcome & Onboarding",
-                        subtitle: "Walk through quick setup and permissions again.",
                         icon: "hand.wave"
                     ) {
                         Button("Replay Onboarding") {
@@ -810,7 +790,6 @@ private struct AboutSettingsPane: View {
                     SettingsDivider()
                     SettingsRow(
                         title: "Releases & Changelog",
-                        subtitle: "View release history on GitHub.",
                         icon: "tag"
                     ) {
                         Button("Open") {
@@ -871,23 +850,15 @@ private struct UpdateStatusCard: View {
 
     private var updateSubtitle: String {
         switch updater.state {
-        case .available:
-            return "A newer release of zydock is ready to install."
-        case .upToDate:
-            return "zydock v\(updater.currentVersion) is the latest release."
-        case .checking:
-            return "Contacting GitHub Releases…"
-        case .downloading:
-            return "Fetching the latest release package."
-        case .installing:
-            return "Applying update and restarting zydock…"
+        case .available, .upToDate, .checking, .downloading, .installing:
+            return ""
         case .error(let msg):
             return msg
         case .idle:
             if let last = updater.lastChecked {
                 return "Last checked \(last.formatted(.relative(presentation: .named)))."
             }
-            return "Check GitHub Releases for newer versions."
+            return ""
         }
     }
 
