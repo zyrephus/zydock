@@ -12,7 +12,10 @@ final class ClaudeCodeController: ObservableObject {
     func activate() {
         guard sessionState == nil else { return }
         let state = SessionState()
-        state.onSessionChange = { [weak self] in self?.sessionChanges.send($0) }
+        state.onSessionChange = { [weak self, weak state] update in
+            guard let self, let state, self.sessionState === state else { return }
+            self.sessionChanges.send(update)
+        }
         state.isConnected = HookServer.shared.isListening
         self.sessionState = state
 
@@ -29,6 +32,8 @@ final class ClaudeCodeController: ObservableObject {
             }
         }
 
+        HookServer.shared.setTrackingEnabled(true)
+
         for update in HookServer.shared.snapshotUpdates() {
             state.update(from: update)
         }
@@ -38,5 +43,6 @@ final class ClaudeCodeController: ObservableObject {
         HookServer.shared.onUpdate = nil
         HookServer.shared.onListeningChange = nil
         sessionState = nil
+        HookServer.shared.setTrackingEnabled(false)
     }
 }

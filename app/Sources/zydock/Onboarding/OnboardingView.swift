@@ -4,10 +4,12 @@ import AppKit
 @MainActor
 struct OnboardingView: View {
     var isReplay: Bool = false
+    var onRequestCalendar: () -> Void
     var onComplete: () -> Void
 
     @State private var step: Int = 0
-    @State private var agentStatuses: [AgentHookInfo] = []
+    @State private var selectedAgents: Set<CodingAgent> = []
+    @ObservedObject private var integrations = AgentIntegrations.shared
 
     @ObservedObject private var loginItem: LaunchAtLoginManager = .shared
     @ObservedObject private var permissions: PermissionsManager = .shared
@@ -65,7 +67,7 @@ struct OnboardingView: View {
         .onAppear {
             loginItem.refresh()
             permissions.refreshAll()
-            agentStatuses = HookInstaller.allStatuses()
+            integrations.refresh()
         }
     }
 
@@ -88,6 +90,7 @@ struct OnboardingView: View {
                     Text("Welcome to zydock")
                         .font(.system(size: 23, weight: .semibold))
                         .foregroundStyle(ZydockChrome.primaryText)
+                        .accessibilityIdentifier("onboarding.welcomeTitle")
                     Text("Finally, a reason for the notch.")
                         .font(.system(size: 13.5))
                         .foregroundStyle(ZydockChrome.secondaryText)
@@ -116,17 +119,22 @@ struct OnboardingView: View {
     // MARK: - Step 2: Quick Setup
 
     private var quickSetupStep: some View {
+        ScrollView {
+            quickSetupContent
+        }
+    }
+
+    private var quickSetupContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Connect what you use")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(ZydockChrome.primaryText)
-                Text("Everything here is optional. You can change these anytime in Settings.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(ZydockChrome.secondaryText)
-            }
+            Text("Connect what you use")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(ZydockChrome.primaryText)
 
             SettingsCard {
+                agentsOnboardingRow
+
+                SettingsDivider()
+
                 SettingsRow(
                     title: "Calendar",
                     subtitle: "Show upcoming meetings and events on Home.",
@@ -134,7 +142,7 @@ struct OnboardingView: View {
                 ) {
                     permissionControl(
                         status: permissions.calendar,
-                        onAllow: { permissions.requestCalendar() },
+                        onAllow: onRequestCalendar,
                         onOpenSettings: { permissions.openCalendarSettings() }
                     )
                 }
@@ -148,6 +156,7 @@ struct OnboardingView: View {
                 ) {
                     permissionControl(
                         status: permissions.location,
+                        prompt: permissions.locationPrompt,
                         onAllow: { permissions.requestLocation() },
                         onOpenSettings: { permissions.openLocationSettings() }
                     )
@@ -194,10 +203,6 @@ struct OnboardingView: View {
                         onOpenSettings: { permissions.openAutomationSettings() }
                     )
                 }
-
-                SettingsDivider()
-
-                agentsOnboardingRow
             }
 
             Spacer(minLength: 0)
@@ -205,42 +210,84 @@ struct OnboardingView: View {
     }
 
     private var agentsOnboardingRow: some View {
-        let detected = agentStatuses.filter { $0.status != .notDetected }
-        let pending = agentStatuses.filter { $0.status == .detectedNotHooked }
-        let connected = agentStatuses.filter { $0.status == .connected }
+        let available = integrations.statuses.filter { info in
+            info.status != .notDetected
+        }
+        let selectable = Set(available.filter {
+            [.detectedNotHooked, .unapproved, .needsRepair].contains($0.status)
+        }.map(\.agent))
+        let selection = selectedAgents.intersection(selectable)
 
-        let subtitle: String = {
-            if !connected.isEmpty && pending.isEmpty {
-                return "Connected to \(connected.map(\.agent.displayName).joined(separator: ", "))."
-            } else if !detected.isEmpty {
-                return "Detected: \(detected.map(\.agent.displayName).joined(separator: ", "))."
-            } else {
-                return "Supports Claude Code, Codex, Grok, and Antigravity."
-            }
-        }()
-
-        return SettingsRow(
-            title: "Coding Agents",
-            subtitle: subtitle,
-            icon: "terminal.fill"
-        ) {
-            if !pending.isEmpty {
-                Button("Connect") {
-                    HookInstaller.installIfNeeded()
-                    agentStatuses = HookInstaller.allStatuses()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Coding Agents", systemImage: "terminal.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if !selectable.isEmpty {
+                    Button(selection == selectable ? "Deselect All" : "Select All") {
+                        selectedAgents = selection == selectable ? [] : selectable
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(ZydockActionButtonStyle(prominent: true))
-            } else if !connected.isEmpty {
-                StatusPill(text: "Connected", tone: .positive)
-            } else {
-                StatusPill(text: "Auto-connects", tone: .neutral)
+            }
+
+            if available.isEmpty {
+                Text("No supported agents detected.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ZydockChrome.secondaryText)
+            }
+
+            ForEach(available) { info in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        if selectable.contains(info.agent) {
+                            Toggle(info.agent.displayName, isOn: Binding(
+                                get: { selectedAgents.contains(info.agent) },
+                                set: { checked in
+                                    if checked { selectedAgents.insert(info.agent) }
+                                    else { selectedAgents.remove(info.agent) }
+                                }
+                            ))
+                            .toggleStyle(.checkbox)
+                        } else {
+                            Text(info.agent.displayName)
+                        }
+                        Spacer()
+                        StatusPill(text: info.status.label, tone: info.status == .connected ? .positive : .neutral)
+                    }
+                    if let error = info.error {
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(ZydockChrome.secondaryText)
+                    }
+                }
+            }
+            if !selectable.isEmpty {
+                HStack {
+                    Button("Skip") {
+                        selectedAgents.removeAll()
+                        withAnimation(.easeInOut(duration: 0.25)) { step += 1 }
+                    }
+                    .buttonStyle(ZydockActionButtonStyle())
+
+                    Button("Connect Selected") {
+                        integrations.connect(selection)
+                        selectedAgents = selection.subtracting(integrations.statuses
+                            .filter { $0.status == .connected }.map(\.agent))
+                    }
+                    .buttonStyle(ZydockActionButtonStyle(prominent: true))
+                    .disabled(selection.isEmpty)
+                }
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder
     private func permissionControl(
         status: PermissionsManager.Status,
+        prompt: PermissionsManager.LocationPrompt = .ready,
         onAllow: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) -> some View {
@@ -248,8 +295,9 @@ struct OnboardingView: View {
         case .authorized:
             StatusPill(text: "Allowed", tone: .positive)
         case .notDetermined:
-            Button("Allow", action: onAllow)
-                .buttonStyle(ZydockActionButtonStyle(prominent: true))
+            Button(prompt.buttonTitle, action: onAllow)
+                .buttonStyle(ZydockActionButtonStyle(prominent: prompt == .ready))
+                .disabled(prompt == .requesting)
         case .denied:
             Button("Open Settings", action: onOpenSettings)
                 .buttonStyle(ZydockActionButtonStyle())
@@ -312,6 +360,7 @@ struct OnboardingView: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(ZydockChrome.secondaryText)
+                .accessibilityIdentifier("onboarding.skip")
             } else {
                 Button("Back") {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
@@ -319,6 +368,7 @@ struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(ZydockActionButtonStyle())
+                .accessibilityIdentifier("onboarding.back")
             }
 
             Spacer()
@@ -342,11 +392,13 @@ struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(ZydockActionButtonStyle(prominent: true))
+                .accessibilityIdentifier("onboarding.continue")
             } else {
                 Button("Start using zydock") {
                     onComplete()
                 }
                 .buttonStyle(ZydockActionButtonStyle(prominent: true))
+                .accessibilityIdentifier("onboarding.finish")
             }
         }
     }

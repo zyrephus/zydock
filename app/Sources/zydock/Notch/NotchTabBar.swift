@@ -5,6 +5,7 @@ struct GlassTabSwitcher<Option: Hashable, Label: View>: View {
     let options: [Option]
     @Binding var selection: Option
     var segmentWidth: CGFloat? = nil
+    var itemIdentifier: ((Option) -> String)? = nil
     @ViewBuilder var label: (Option) -> Label
 
     @Namespace private var indicator
@@ -60,6 +61,7 @@ struct GlassTabSwitcher<Option: Hashable, Label: View>: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(NotchPressStyle())
+                .accessibilityIdentifier(itemIdentifier?(option) ?? "")
                 .accessibilityAddTraits(selection == option ? .isSelected : [])
             }
         }
@@ -87,13 +89,15 @@ struct NotchTabBar: View {
     var body: some View {
         GlassTabSwitcher(
             title: "Tab", options: registry.tabs.map(\.id), selection: animatedSelection,
-            segmentWidth: Layout.notchTabWidth
+            segmentWidth: Layout.notchTabWidth,
+            itemIdentifier: { "notch.tab.\($0)" }
         ) { id in
             if let tab = registry.tabs.first(where: { $0.id == id }) {
                 Image(systemName: tab.icon)
                     .accessibilityLabel(tab.title)
             }
         }
+        .accessibilityIdentifier("notch.tabBar")
         .popIn(appear)
     }
 }

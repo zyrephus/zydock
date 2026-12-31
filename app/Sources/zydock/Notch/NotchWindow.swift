@@ -89,6 +89,8 @@ final class NotchWindow {
             defer: false
         )
         panel.level = .statusBar
+        panel.title = "zydock Notch"
+        panel.setAccessibilityIdentifier("notch.panel")
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
@@ -125,16 +127,51 @@ final class NotchWindow {
             .store(in: &cancellables)
 
         #if DEBUG
-        // Lets a script drive the notch for screenshots. The object is a tab
-        // ID, or "toggle" to pin the notch open or release it.
+        // Lets a script drive the notch for screenshots and UI smoke tests.
+        // Scoped to the active bundle identifier so isolated test runs do not
+        // interfere with a running Zydock instance.
+        let debugNotification = Notification.Name(
+            "\(Bundle.main.bundleIdentifier ?? "com.wilson.zydock").debug"
+        )
         DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("com.wilson.zydock.debug"), object: nil, queue: .main
+            forName: debugNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let self, let command = note.object as? String else { return }
+            switch command {
+            case "lab:end":
+                self.endAnimationLab()
+                return
+            case "lab:openClose":
+                self.triggerDebugLabPreset(.openClose)
+                return
+            case "lab:switchTabs":
+                self.triggerDebugLabPreset(.switchTabs)
+                return
+            case "lab:reopen":
+                self.triggerDebugLabPreset(.reopen)
+                return
+            case "surface:black":
+                UserDefaults.standard.set(NotchBackground.black.rawValue, forKey: NotchBackground.key)
+                return
+            case "surface:liquidGlass":
+                UserDefaults.standard.set(NotchBackground.liquidGlass.rawValue, forKey: NotchBackground.key)
+                return
+            default:
+                break
+            }
             guard self.state.labMode == nil else { return }
-            if command == "toggle" {
+            switch command {
+            case "toggle":
                 self.togglePinned()
-            } else {
+            case "open":
+                self.pinned = true
+                if !self.isExpanded { self.expand() }
+            case "close":
+                self.pinned = false
+                if self.isExpanded { self.collapse() }
+            case "settings":
+                SettingsWindowController.shared.show()
+            default:
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
                     self.state.selectedTabID = command
                 }
@@ -621,6 +658,18 @@ extension NotchWindow {
         unregisterTabHotkeys()
         resetAnimationLab(at: .topCenter, timing: NotchTiming(), useMouse: false)
         return animationLabPlacement
+    }
+
+    func triggerDebugLabPreset(_ preset: AnimationLabPreset) {
+        if labSnapshot == nil {
+            _ = beginAnimationLab()
+        }
+        replayAnimationLab(
+            preset,
+            start: .topCenter,
+            end: AnimationLabPosition(x: 0.78, y: 0.42),
+            timing: NotchTiming()
+        )
     }
 
     func endAnimationLab() {
