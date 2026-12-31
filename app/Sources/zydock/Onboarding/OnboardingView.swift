@@ -3,10 +3,16 @@ import AppKit
 
 @MainActor
 struct OnboardingView: View {
+    private enum NavigationDirection {
+        case forward
+        case backward
+    }
+
     var isReplay: Bool = false
     var onComplete: () -> Void
 
     @State private var step: Int = 0
+    @State private var navigationDirection: NavigationDirection = .forward
     @State private var agentStatuses: [AgentHookInfo] = []
 
     @ObservedObject private var loginItem: LaunchAtLoginManager = .shared
@@ -28,22 +34,13 @@ struct OnboardingView: View {
                 switch step {
                 case 0:
                     welcomeStep
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .trailing).combined(with: .opacity),
-                            removal: .move(edge: .leading).combined(with: .opacity)
-                        ))
+                        .transition(stepTransition)
                 case 1:
                     quickSetupStep
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .trailing).combined(with: .opacity),
-                            removal: .move(edge: .leading).combined(with: .opacity)
-                        ))
+                        .transition(stepTransition)
                 default:
                     readyStep
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .trailing).combined(with: .opacity),
-                            removal: .move(edge: .leading).combined(with: .opacity)
-                        ))
+                        .transition(stepTransition)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,6 +64,15 @@ struct OnboardingView: View {
             permissions.refreshAll()
             agentStatuses = HookInstaller.allStatuses()
         }
+    }
+
+    private var stepTransition: AnyTransition {
+        let insertionEdge: Edge = navigationDirection == .forward ? .trailing : .leading
+        let removalEdge: Edge = navigationDirection == .forward ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
+        )
     }
 
     // MARK: - Step 1: Welcome
@@ -315,6 +321,7 @@ struct OnboardingView: View {
             } else {
                 Button("Back") {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                        navigationDirection = .backward
                         step -= 1
                     }
                 }
@@ -338,6 +345,7 @@ struct OnboardingView: View {
             if step < totalSteps - 1 {
                 Button("Continue") {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                        navigationDirection = .forward
                         step += 1
                     }
                 }
