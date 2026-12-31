@@ -50,7 +50,7 @@ final class PermissionsManager: NSObject, ObservableObject {
     @Published private(set) var files: Status = .notDetermined
     @Published private(set) var automation: Status = .notDetermined
 
-    static let filesRequestedKey = "filesPermissionRequested"
+    nonisolated static let filesRequestedKey = "filesPermissionRequested"
 
     let calendarEventStore = EKEventStore()
     private var isRequestingCalendarAccess = false
@@ -242,7 +242,7 @@ final class PermissionsManager: NSObject, ObservableObject {
 
     // MARK: - Automation (Music & Spotify)
 
-    private static let mediaBundleIDs = ["com.spotify.client", "com.apple.Music"]
+    nonisolated private static let mediaBundleIDs = ["com.spotify.client", "com.apple.Music"]
 
     func requestAutomation() {
         if automation == .denied {

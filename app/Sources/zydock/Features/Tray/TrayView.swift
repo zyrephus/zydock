@@ -42,7 +42,7 @@ struct TrayView: View {
         .padding(.top, 6)
         .padding(.bottom, Layout.contentPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: isDropTargeted) { targeted in
+        .onChange(of: isDropTargeted) { _, targeted in
             if targeted { section = .files }
         }
     }
