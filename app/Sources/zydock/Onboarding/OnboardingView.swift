@@ -125,14 +125,9 @@ struct OnboardingView: View {
 
     private var quickSetupContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Connect what you use")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(ZydockChrome.primaryText)
-                Text("Everything here is optional. You can change these anytime in Settings.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(ZydockChrome.secondaryText)
-            }
+            Text("Connect what you use")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(ZydockChrome.primaryText)
 
             SettingsCard {
                 agentsOnboardingRow
